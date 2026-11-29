@@ -23,6 +23,7 @@ body{margin:0}[hidden]{display:none!important}
   --cat-food:#d96a33; --cat-body:#3987e5; --cat-train:#199e70; --cat-misc:#8d8d97; --food-dim:#5b3220;
   /* cardio and sport: blue, so a run or a match reads differently from a gym session (green) wherever both appear */
   --cardio:#4cb8e8;
+  --ph-cut:#4fb5a5; --ph-gain:#d8b98a;   /* phases (29 Nov 2026): a cut's days carry a faint teal, a lean gain's sand; recomp (maintenance) is the untinted base. Both picked clear of every series colour here */
   --supp:#b48ad8;   /* supplements: the consistency grid's corner dot (13 Nov 2026) */
   --font:'Inter','SF Pro Text',-apple-system,'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;
   --mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
@@ -406,6 +407,7 @@ select.inp{padding-right:6px}
 .cal i s{position:absolute;background:var(--dim);pointer-events:none}
 .cal i s.sl{left:-2px;top:-2px;bottom:-2px;width:1px}
 .cal i s.st{top:-2px;left:-2px;right:-2px;height:1px}
+.cal i s.ph.sl{width:2px;left:-2.5px}.cal i s.ph.st{height:2px;top:-2.5px}
 /* away with nothing logged keeps the empty day's grey and adds the magenta outline (24 Nov 2026, Sam: "keep the grey background") */
 .cal i.away{outline:1.25px solid var(--away);outline-offset:-1.25px}
 .cal i.sel{outline:1.5px solid var(--accent);outline-offset:-1.5px}
@@ -3633,11 +3635,72 @@ function ageAt(dob, date) {
 const PHASES = {
   // rate = expected change per 4 weeks, used by the Physique projection.
   // recomp: health-targets §4b (+2.4 kg lean, −2.4 kg fat over 12 weeks).
-  // gain and cut are assumptions: the middle of each zone, split as a trained lifter typically sees it.
-  recomp: {label: 'Recomp', off: 0,    zone: [-0.5, 1.0], rate: {lean: 0.8, fat: -0.8}, desc: 'Maintenance. Muscle up, fat down, scale roughly flat.'},
-  gain:   {label: 'Lean gain', off: 200, zone: [0.5, 1.5], rate: {lean: 0.5, fat: 0.5}, desc: 'Small surplus. Aim for +0.5 to +1.5 kg per 4 weeks.'},
-  cut:    {label: 'Cut', off: -300, zone: [-1.5, -0.5], rate: {lean: 0, fat: -1.0}, desc: 'Deficit. Aim for −0.5 to −1.5 kg per 4 weeks.'}
+  // gain is an assumption: the middle of its zone, split as a trained lifter typically sees it.
+  // cut (29 Nov 2026, when Sam started one): 0.5 kg a week, about 0.7% of body weight, the slower arm of Garthe et al.
+  // 2011, where athletes lifting 4 times a week kept more muscle and strength than at 1.4% a week. Zone −0.3 to −0.6 kg a
+  // week. rate assumes 85% of the loss is fat. off stays −300: the other 250 of the 550 a day that 0.5 kg needs is the
+  // correction in Settings, which the worker shares, so the bot gives the same target before its copy of this table updates.
+  // tint: the phase's colour on every dated chart and the Consistency grid (recomp, the maintenance base, has none).
+  recomp: {label: 'Recomp', off: 0,    tint: null, zone: [-0.5, 1.0], rate: {lean: 0.8, fat: -0.8}, desc: 'Maintenance. Muscle up, fat down, scale roughly flat.'},
+  gain:   {label: 'Lean gain', off: 200, tint: 'var(--ph-gain)', zone: [0.5, 1.5], rate: {lean: 0.5, fat: 0.5}, desc: 'Small surplus. Aim for +0.5 to +1.5 kg per 4 weeks.'},
+  cut:    {label: 'Cut', off: -300, aim: -0.5, tint: 'var(--ph-cut)', zone: [-2.4, -1.2], rate: {lean: -0.3, fat: -1.7}, desc: 'Deficit. Aim for −0.3 to −0.6 kg a week (−1.2 to −2.4 kg per 4 weeks).'}
 };
+/* PHASE HISTORY (29 Nov 2026). Sam started a cut after 12 weeks of recomp and asked to "keep the days within the
+   maintenance phase … keep the dotted lines and the targets on that, and then just simply adjust the new target as we
+   move forward". So the engine (phase, activity multiplier, correction) is dated: settings.phaseLog lists
+   {from, phase, mult, adjust, note}, oldest first, `from` null on the first. A day is worked out with the entry in force
+   on it, so a past day keeps the target it was shown. The last entry always reads the live settings (that's what Settings
+   edits); saving a different phase, multiplier or correction starts a new entry from today (withPhaseLog). */
+function phaseLog(st = S.settings) {
+  const log = (Array.isArray(st.phaseLog) && st.phaseLog.length ? st.phaseLog : [{from: null}]).slice().sort((a, b) => (a.from || '') < (b.from || '') ? -1 : 1);
+  log[log.length - 1] = {...log[log.length - 1], phase: st.phase || 'recomp', mult: st.mult, adjust: +st.adjust || 0};
+  return log;
+}
+function engineAt(d, st = S.settings) {
+  const log = phaseLog(st); let i = 0; log.forEach((x, k) => { if (!x.from || x.from <= d) i = k; });
+  return {...log[i], phase: PHASES[log[i].phase] ? log[i].phase : 'recomp', i, next: log[i + 1]?.from || null};
+}
+const phaseKey = d => engineAt(d).phase;
+// the first day of the phase that's in force on d (entries can change the multiplier inside one phase)
+function phaseSince(d = today()) { const log = phaseLog(), e = engineAt(d); let k = e.i; while (k > 0 && (PHASES[log[k - 1].phase] ? log[k - 1].phase : 'recomp') === e.phase) k--; return log[k].from; }
+const phaseDay = d => { const s = phaseSince(d); return s ? diffDays(s, d) + 1 : null; };
+// the target drawn on day d: each stretch of the history at the target it had on its last day (the live one: today's),
+// so a chart steps once where the plan changed instead of wobbling 10 kcal with every weigh-in
+function lineTarget(d) { const e = engineAt(d), end = e.next ? addDays(e.next, -1) : today(); return targetsOn(end < today() ? end : today()); }
+function withPhaseLog(next, prev = S.settings) {
+  const a = engineAt(today(), prev), v = {phase: PHASES[next.phase] ? next.phase : 'recomp', mult: +next.mult, adjust: +next.adjust || 0};
+  if (v.phase === a.phase && v.mult === +a.mult && v.adjust === (+a.adjust || 0)) return next;
+  const td = today(), log = phaseLog(prev);
+  if (log.length > 1 && log[log.length - 1].from === td) log.pop();   // changed again on the day it started: replace it
+  const was = log[log.length - 1], same = was.phase === v.phase && +was.mult === v.mult && (+was.adjust || 0) === v.adjust;
+  if (!same) log.push({from: td, ...v});
+  const out = {...next, phaseLog: log};
+  if (v.adjust !== (+prev.adjust || 0) && next.adjustWhy === prev.adjustWhy) delete out.adjustWhy;   // the old reason no longer describes the number
+  if (v.phase !== a.phase) out.phaseFrom = td;
+  return out;
+}
+// tint and marker for the phase on each date: band = behind the data, mark = a line and its name where a phase begins
+function phaseOverlay(svg, dates, xAt, w, top, h, stage, named = true) {
+  if (!dates || !dates.length) return;
+  const keys = dates.map(d => d ? phaseKey(d) : null);
+  if (stage === 'band') {
+    let a = 0;
+    for (let i = 1; i <= keys.length; i++) if (i === keys.length || keys[i] !== keys[a]) {
+      const t = keys[a] && PHASES[keys[a]].tint;
+      if (t) svg.append(sv('rect', {class: 'phband', 'data-ph': keys[a], x: xAt(a), y: top, width: w * (i - a), height: h, style: `fill:${t};fill-opacity:.09`}));
+      a = i;
+    }
+    return;
+  }
+  for (let i = 1; i < keys.length; i++) if (keys[i] && keys[i - 1] && keys[i] !== keys[i - 1]) {
+    const x = xAt(i), col = PHASES[keys[i]].tint || 'var(--muted)', W = +svg.getAttribute('width') || 0, right = W && x > W - 44;
+    svg.append(sv('line', {class: 'phmark', 'data-ph': keys[i], x1: x, x2: x, y1: top, y2: top + h, style: `stroke:${col};stroke-width:1.25`}));
+    if (!named) continue;   // a second chart in the same widget shows the line only
+    // haloed, so the name stays readable where it crosses a bar
+    // in the top margin, above the plot, so it never meets a target's label (which sits on its line inside the plot)
+    const t = sv('text', {x: right ? x - 4 : x + 4, y: top > 7 ? top - 1 : top + 9, 'text-anchor': right ? 'end' : 'start', class: 'plab halo', style: `fill:${col}`}); t.textContent = PHASES[keys[i]].label; svg.append(t);
+  }
+}
 function targets(at = today()) {
   const st = S.settings; const wl = weighins().filter(x => x.w && x.date <= at);
   if (!st.height || !st.dob) return {ok: false, why: 'Add your height and date of birth in Settings.'};
@@ -3646,11 +3709,12 @@ function targets(at = today()) {
   const w = rollAvg(wl, last.date, 'w');
   const age = ageAt(st.dob, at);
   const bmr = 10 * w + 6.25 * st.height - 5 * age + (st.sex === 'f' ? -161 : 5);
-  const tdee = bmr * st.mult;
-  const ph = PHASES[st.phase] || PHASES.recomp;
-  const kcal = Math.round((tdee + ph.off + (+st.adjust || 0)) / 10) * 10;
+  const E = engineAt(at), mult = +E.mult || 1.55, adjust = +E.adjust || 0;   // the engine in force that day (phase history)
+  const tdee = bmr * mult;
+  const ph = PHASES[E.phase];
+  const kcal = Math.round((tdee + ph.off + adjust) / 10) * 10;
   const protein = Math.max(+st.protFloor || 0, Math.round(st.protPerKg * w / 5) * 5);
-  return {ok: true, w, age, bmr, tdee, ph, kcal, protein, last: last.date, stale: diffDays(last.date, at)};
+  return {ok: true, w, age, bmr, tdee, ph, phase: E.phase, mult, adjust, kcal, protein, last: last.date, stale: diffDays(last.date, at)};
 }
 function correction() {
   const wl = weighins().filter(x => x.w);
@@ -3658,8 +3722,13 @@ function correction() {
   if (wl.length < 2) return {state: 'need', msg: 'Needs weigh-ins at least three weeks apart.'};
   const last = wl[wl.length - 1];
   if (diffDays(last.date, today()) > 14) return {state: 'stale', msg: 'Last weigh-in was ' + diffDays(last.date, today()) + ' days ago. The trend restarts from your next reading.'};
-  const c = wl.filter(x => { const d = diffDays(x.date, last.date); return d >= 21 && d <= 35; });
-  if (!c.length) return {state: 'need', msg: 'Needs weigh-ins at least three weeks apart.'};
+  // only weigh-ins inside the phase count (29 Nov 2026): judging a new cut by the maintenance weeks before it would
+  // call it "gaining" and offer to cut deeper on day one
+  const since = phaseSince();   // the phase in force today, the one whose zone is being judged
+  const c = wl.filter(x => { const d = diffDays(x.date, last.date); return d >= 21 && d <= 35 && (!since || x.date >= since); });
+  if (!c.length) return since && (last.date < since || diffDays(since, last.date) < 21)
+    ? {state: 'need', msg: `${ph.label} since ${dShort(since)}: the 4-week check starts judging it on ${dShort(addDays(since, 21))}, once it has three weeks of weigh-ins.`}
+    : {state: 'need', msg: 'Needs weigh-ins at least three weeks apart.'};
   const ref = c.reduce((a, b) => Math.abs(diffDays(b.date, last.date) - 28) < Math.abs(diffDays(a.date, last.date) - 28) ? b : a);
   const span = diffDays(ref.date, last.date);
   // Creatine pulls water into muscle: about 1 kg over the first 4 weeks at 3–5 g a day (more with a loading phase).
@@ -3777,10 +3846,12 @@ function chart(host, o) {
   const n = o.n; const vals = [];
   for (const s of o.series) for (const v of s.vals) if (v != null && isFinite(v)) vals.push(+v);
   if (!vals.length) { host.innerHTML = '<div class="empty">' + esc(o.empty || 'Nothing logged in this range yet') + '</div>'; return; }
-  const tg = (o.target != null && isFinite(o.target)) ? +o.target : null;
+  // target: one number, or one per index (29 Nov 2026: a stepped line where the phase changed the target)
+  const tgA = Array.isArray(o.target) ? o.target.map(v => v != null && isFinite(v) ? +v : null) : null;
+  const tg = tgA ? null : (o.target != null && isFinite(o.target)) ? +o.target : null;
   const bars = o.series.some(s => s.type === 'bar');
   let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (tg != null && (bars || Math.abs(tg - (lo + hi) / 2) < (hi - lo + 1) * 2.5)) { lo = Math.min(lo, tg); hi = Math.max(hi, tg); }
+  for (const v of tgA ? tgA.filter(x => x != null) : tg != null ? [tg] : []) if (bars || Math.abs(v - (lo + hi) / 2) < (hi - lo + 1) * 2.5) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   // a minimum span keeps small day-to-day moves from looking like cliffs (weight: 2 kg, body fat: 2 points)
   if (!bars && o.minSpan && hi - lo < o.minSpan) { const m = (hi + lo) / 2; lo = m - o.minSpan / 2; hi = m + o.minSpan / 2; }
   if (bars) lo = 0; else { const p = (hi - lo) * 0.18 || Math.max(0.5, Math.abs(hi) * 0.02); lo -= p; hi += p; }
@@ -3796,6 +3867,8 @@ function chart(host, o) {
     svg.append(sv('line', {x1: padL, x2: W - padR, y1: Y(t), y2: Y(t), style: 'stroke:var(--line);stroke-width:1'}));
     const tx = sv('text', {x: padL - 6, y: Y(t) + 3, 'text-anchor': 'end'}); tx.textContent = tickFmt(t); svg.append(tx);
   }
+  const phD = o.phases === false ? null : (o.phaseDates || o.dates), phX = i => padL + band * i;
+  if (phD && phD.length === n) phaseOverlay(svg, phD, phX, band, padT, ph, 'band');
   // away days with no bar to outline: a bracket under the baseline across the run
   if (o.away) { const bars = o.series.find(x => x.type === 'bar'); for (const [a, z] of awayRuns(o.away.map((f, i) => f && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3)); }
   for (const s of o.series) {
@@ -3835,9 +3908,23 @@ function chart(host, o) {
       });
     }
   }
+  if (phD && phD.length === n) phaseOverlay(svg, phD, phX, band, padT, ph, 'mark', o.phaseLabel !== false);
   if (tg != null && tg >= lo && tg <= hi) {
     svg.append(sv('line', {x1: padL, x2: W - padR, y1: Y(tg), y2: Y(tg), style: 'stroke:var(--plan);stroke-width:1.25;stroke-dasharray:4 3'}));
     if (o.targetLabel) { const t = sv('text', {x: W - padR, y: Y(tg) - 4, 'text-anchor': 'end', class: 'plab'}); t.textContent = o.targetLabel; svg.append(t); }
+  }
+  if (tgA) {   // a dotted run per stretch at one target; the live stretch carries the label, an earlier one its number if there's room
+    const segs = []; let a = 0;
+    for (let i = 1; i <= n; i++) if (i === n || tgA[i] !== tgA[a]) { if (tgA[a] != null) segs.push([a, i - 1, tgA[a]]); a = i; }
+    segs.forEach(([a, z, v], k) => {
+      if (v < lo || v > hi) return;
+      const x0 = padL + band * a, x1 = padL + band * (z + 1), last = k === segs.length - 1;
+      svg.append(sv('line', {class: 'tgseg', x1: x0, x2: x1, y1: Y(v), y2: Y(v), style: 'stroke:var(--plan);stroke-width:1.25;stroke-dasharray:4 3'}));
+      // the live stretch's label at the right edge, an earlier one's number at its left end, so a short new stretch
+      // (a cut on its first days) never stacks two labels in one corner
+      const lab = last ? o.targetLabel : fmt(v);
+      if (lab && (last || x1 - x0 > 48)) { const t = sv('text', {x: last ? x1 : x0 + 3, y: Y(v) - 4, 'text-anchor': last ? 'end' : 'start', class: 'plab'}); t.textContent = lab; svg.append(t); }
+    });
   }
   if (o.xlabels !== false && o.xl) {
     const idx = n <= 2 ? [...Array(n).keys()] : [0, Math.floor((n - 1) / 2), n - 1];
@@ -3880,8 +3967,8 @@ function chart(host, o) {
    METRICS (used by the generic widgets and the command bar)
    ============================================================ */
 const METRICS = {
-  kcal:    {label: 'Calories', unit: 'kcal', color: 'var(--kcal)', kind: 'intake', key: 'kcal', target: () => targets().kcal},
-  protein: {label: 'Protein', unit: 'g', color: 'var(--p)', kind: 'intake', key: 'p', target: () => targets().protein},
+  kcal:    {label: 'Calories', unit: 'kcal', color: 'var(--kcal)', kind: 'intake', key: 'kcal', target: ds => ds ? ds.map(d => { const t = lineTarget(d); return t.ok ? t.kcal : null; }) : targets().kcal},
+  protein: {label: 'Protein', unit: 'g', color: 'var(--p)', kind: 'intake', key: 'p', target: ds => ds ? ds.map(d => { const t = lineTarget(d); return t.ok ? t.protein : null; }) : targets().protein},
   carbs:   {label: 'Carbs', unit: 'g', color: 'var(--c)', kind: 'intake', key: 'c'},
   fat:     {label: 'Fat', unit: 'g', color: 'var(--f)', kind: 'intake', key: 'f'},
   weight:  {label: 'Weight', unit: 'kg', color: 'var(--wt)', kind: 'body', key: 'w', d: 1, target: () => S.settings.goalW},
@@ -3946,8 +4033,35 @@ function statValue(metric, agg) {
    ============================================================ */
 const R_DAYS = [7, 14, 30, 60, 90, 180, 365];
 const rangeLabel = n => n % 7 === 0 && n >= 28 && n !== 364 ? (n / 7) + 'w' : n >= 365 ? Math.round(n / 365) + 'y' : n + 'd';
+const phSw = k => `<span class="phsw" style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px;background:${PHASES[k].tint || 'var(--muted)'}"></span>`;
+/* Lifts on the cut (29 Nov 2026, Sam: "make sure that I'm still progressing and not cutting too much so that the lifts
+   are being sacrificed. I still want to advance every week if possible"). Every lift trained since the phase began,
+   against its last session before it (within 6 weeks), by the best set's estimated 1RM (Epley; reps for a bodyweight
+   lift), so one more rep counts like one more kilo. Up: +1% or more. Down: 3% or more under (one session to the next
+   wobbles by about 2%). Holding strength in a deficit is fine; two or more lifts down two sessions running means the
+   deficit is costing muscle, and the answer is +150 kcal, not lighter lifting. */
+function phaseLifts(since = phaseSince()) {
+  const out = {since, up: [], held: [], down: [], deep: []};
+  if (!since) return out;
+  const best = sets => Math.max(0, ...sets.map(x => x.kg > 0 ? x.kg * (1 + (+x.r || 0) / 30) : +x.r || 0));
+  const by = new Map();
+  for (const w of allWorkouts()) if (w.kind === 'gym') for (const e of (w.ex || [])) {
+    const v = best((e.sets || []).filter(x => x.r > 0)); if (!v || !e.n) continue;
+    const k = normName(e.n); (by.get(k) || by.set(k, {n: e.n, h: []}).get(k)).h.push({date: w.date, v});
+  }
+  for (const {n, h} of by.values()) {
+    h.sort((a, b) => a.date < b.date ? -1 : 1);
+    const pre = h.filter(x => x.date < since && diffDays(x.date, since) <= 42).pop(), inP = h.filter(x => x.date >= since);
+    if (!pre || !inP.length) continue;
+    const r = inP.map(x => x.v / pre.v - 1), L = {n, pct: r[r.length - 1]};
+    (L.pct >= 0.01 ? out.up : L.pct <= -0.03 ? out.down : out.held).push(L);
+    if (r.length >= 2 && r.slice(-2).every(x => x <= -0.03)) out.deep.push(L);
+  }
+  return out;
+}
+function phaseTag(d) { const k = phaseKey(d); return k === 'recomp' || !phaseSince(d) ? '' : `<br><span class="t" style="color:${PHASES[k].tint}">${PHASES[k].label}, day ${phaseDay(d)}</span>`; }
 function tipDay(d, t, extra = '') {
-  let tag = '';
+  let tag = ''; extra = phaseTag(d) + extra;
   if (d === today()) tag = ' <span class="t">· in progress</span>';
   else if (awayOn(d)) tag = ' <span class="t">· away, ' + esc(awayLabel(d)) + '</span>';
   else if (t?.void) tag = ' <span class="t">· excluded</span>';
@@ -4217,12 +4331,13 @@ function logKpis(L, c) {
 // the meters for a day's week, and the one line under them for the day itself (or the week, on the weekly chart)
 function logReadout(L, d, weekly) {
   const {cols, td, stT} = L, i = clamp(Math.floor(diffDays(cols[0].mon, d) / 7), 0, cols.length - 1), c = cols[i];
-  L.kpi.innerHTML = logKpis(L, c);
+  L.kpi.innerHTML = logKpis(L, c) + (L.cutMini || '');
   if (weekly) { L.rd.innerHTML = `<b style="color:var(--ink)">${logWeekName(c, td)}</b> · ${c.list.length ? c.list.slice().reverse().map(w => WD[parse(w.date).getDay()] + ' ' + esc(sessionLine(w))).join(' · ') : 'nothing logged'}`; return; }
   const x = stepsOn(d), list = L.byDay.get(d) || [];
   const bits = [d > td ? 'still to come' : x ? fmt(x.n) + ' steps' + (x.partial ? ' so far' : x.n >= stT ? ' ✓' : '') : 'no steps'];
   for (const w of list) bits.push(esc(sessionLine(w)) + (w.kind !== 'gym' ? ` <span class="dim">(${esc(intensityTxt(w))})</span>` : ''));
   if (awayOn(d)) bits.push(`<span style="color:var(--away)">away, ${esc(awayLabel(d))}</span>`);
+  { const k = phaseKey(d); if (k !== 'recomp' && phaseSince(d)) bits.push(`<span style="color:${PHASES[k].tint}">${PHASES[k].label.toLowerCase()}, day ${phaseDay(d)}</span>`); }
   L.rd.innerHTML = `<span>${logWeekName(c, td)}</span> · <b style="color:var(--ink)">${WD[parse(d).getDay()]} ${dShort(d)}</b> ${bits.join(' · ')}`;
 }
 function drawLog(host, inst, o) {
@@ -4234,6 +4349,8 @@ function drawLog(host, inst, o) {
   const YM = v => yb - v / (cT * k) * ph, YS = v => yb - v / (stT * k) * ph, yT = YM(cT), curMon = monday(td);
   const svg = sv('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Cardio minutes a week against the target, and steps per day'});
   cols.forEach((c, i) => { if (i % 2) svg.append(sv('rect', {x: X(7 * i), y: padT, width: wkW, height: ph, style: 'fill:var(--ink);fill-opacity:.03'})); });
+  const phD = Array.from({length: D}, (_, j) => addDays(start, j));
+  phaseOverlay(svg, phD, X, slot, padT, ph, 'band'); phaseOverlay(svg, phD, X, slot, padT, ph, 'mark');
   if (at && at >= start) { const j = diffDays(start, at); if (j < D) svg.append(daily ? sv('rect', {x: X(j), y: padT, width: slot, height: ph, style: 'fill:var(--ink);fill-opacity:.12'}) : sv('rect', {x: X(7 * Math.floor(j / 7)), y: padT, width: wkW, height: ph, style: 'fill:var(--ink);fill-opacity:.1'})); }
   // weekly cardio: a segment per session, in date order, with the week's minutes written on top
   cols.forEach((c, i) => {
@@ -4404,11 +4521,11 @@ const WT = {
           <span class="dim">${cnt.length} complete day${cnt.length === 1 ? '' : 's'} of ${R}</span></div>
         <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayOn(d)) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '')}</div><div class="chart" data-c="k"></div>
         <div class="pl"><span class="sw" style="background:var(--p)"></span>Protein, g</div><div class="chart" data-c="p"></div>`;
-      let n, kv, pv, hatch, xl, tip, si = null;   // si: weekly bars mark the selected day's week
+      let n, kv, pv, hatch, xl, tip, si = null, weekKeys = null;   // si: weekly bars mark the selected day's week
       if (weekly) {
         const weeks = []; const map = new Map();
         dates.forEach((d, i) => { const m = monday(d); if (!map.has(m)) { map.set(m, []); weeks.push(m); } if (countable(d, tots[i])) map.get(m).push(tots[i]); });
-        n = weeks.length; kv = weeks.map(m => mean(map.get(m).map(t => t.kcal))); pv = weeks.map(m => mean(map.get(m).map(t => t.p)));
+        weekKeys = weeks; n = weeks.length; kv = weeks.map(m => mean(map.get(m).map(t => t.kcal))); pv = weeks.map(m => mean(map.get(m).map(t => t.p)));
         hatch = null; xl = i => dShort(weeks[i]); si = weeks.indexOf(monday(S.sel));
         tip = i => { const c = map.get(weeks[i]); return '<b>Week of ' + dShort(weeks[i]) + '</b><br>' + (c.length ? 'avg ' + fmt(kv[i]) + ' kcal · ' + fmt(pv[i]) + ' g P<br><span class="t">' + c.length + ' complete day' + (c.length > 1 ? 's' : '') + '</span>' : '<span class="t">no complete days</span>'); };
       } else {
@@ -4422,8 +4539,10 @@ const WT = {
         hatch = dates.map((d, i) => !!tots[i] && (tots[i].partial || d === today()));
         xl = i => dShort(dates[i]); tip = i => tipDay(dates[i], tots[i]);
       }
-      chart(b.querySelector('[data-c=k]'), {n, series: [{type: 'bar', vals: kv, color: 'var(--kcal)', hatch, marks: weekly ? null : km}], away: weekly ? null : aw, target: T.ok ? T.kcal : null, targetLabel: T.ok ? 'target ' + fmt(T.kcal) : '', xlabels: false, tip, label: 'Calories per day', dates: weekly ? null : dates, si});
-      chart(b.querySelector('[data-c=p]'), {n, series: [{type: 'bar', vals: pv, color: 'var(--p)', hatch, marks: weekly ? null : pm}], away: weekly ? null : aw, target: T.ok ? T.protein : null, targetLabel: T.ok ? 'floor ' + fmt(T.protein) + ' g' : '', xl, tip, label: 'Protein per day', dates: weekly ? null : dates, si});
+      // each day (or week) against the target of its own phase: maintenance days keep theirs, the cut steps down (29 Nov 2026)
+      const LT = (weekly ? weekKeys : dates).map(d => lineTarget(d)), pD = weekly ? weekKeys : null;
+      chart(b.querySelector('[data-c=k]'), {n, series: [{type: 'bar', vals: kv, color: 'var(--kcal)', hatch, marks: weekly ? null : km}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.kcal : null) : null, targetLabel: T.ok ? 'target ' + fmt(T.kcal) : '', xlabels: false, tip, label: 'Calories per day', dates: weekly ? null : dates, phaseDates: pD, si});
+      chart(b.querySelector('[data-c=p]'), {n, series: [{type: 'bar', vals: pv, color: 'var(--p)', hatch, marks: weekly ? null : pm}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.protein : null) : null, targetLabel: T.ok ? 'floor ' + fmt(T.protein) + ' g' : '', xl, tip, label: 'Protein per day', dates: weekly ? null : dates, phaseDates: pD, phaseLabel: false, si});
     }
   },
   weight: {
@@ -4436,6 +4555,9 @@ const WT = {
       const last = wl.filter(x => x.w).pop(); const stale = last ? diffDays(last.date, today()) : null;
       b.innerHTML = `<div class="stats">${last ? `<span>Latest <b>${fmt(rollAvg(wl, last.date, 'w'), 1)} kg</b></span>` : ''}
           ${S.settings.goalW ? `<span>Goal <b>${fmt(S.settings.goalW, 1)} kg @ ${fmt(S.settings.goalBf)}%</b></span>` : ''}
+          ${(() => { const k = phaseKey(today()), s0 = phaseSince(); if (k === 'recomp' || !s0) return '';
+            const pre = wl.filter(x => x.w && x.date < s0).pop(), a = pre ? rollAvg(wl, pre.date, 'w') : null, z = last && last.date >= s0 ? rollAvg(wl, last.date, 'w') : null;
+            return `<span data-phstat>${phSw(k)}${PHASES[k].label} since ${dShort(s0)}${z != null && a != null ? ` <b>${signed(z - a, 1)} kg</b>` : ''}${PHASES[k].aim ? ` <span class="dim">aim ${signed(PHASES[k].aim, 1)} kg a week</span>` : ''}</span>`; })()}
           ${last ? `<span class="${stale > 7 ? 'est' : 'dim'}">${stale === 0 ? 'weighed today' : stale + ' day' + (stale === 1 ? '' : 's') + ' ago'}</span>` : ''}
           ${asOf() ? (() => { const x = dayDoc(S.sel)?.body; return `<span>${dShort(S.sel)} <b>${x?.w ? fmt(x.w, 1) + ' kg' : 'no weigh-in'}</b>${x?.bf ? ' · <b>' + fmt(x.bf, 1) + '%</b>' : ''}</span>`; })() : ''}</div>
         <div class="pl"><span class="sw" style="background:var(--wt)"></span>Weight, kg</div><div class="chart" data-c="w"></div>
@@ -4444,7 +4566,7 @@ const WT = {
         if (!x && a == null) return '';
         return '<b>' + dLong(dates[i]) + '</b>' + (x?.w ? '<br>' + fmt(x.w, 2) + ' kg' : '') + (x?.bf ? ' · ' + fmt(x.bf, 1) + '% fat' : '') + (x?.smm ? '<br><span class="t">muscle ' + fmt(x.smm, 1) + ' kg</span>' : '') + (a != null ? '<br><span class="t">7-day avg ' + fmt(a, 2) + ' kg</span>' : ''); };
       chart(b.querySelector('[data-c=w]'), {n: R, dates, minSpan: 2, series: [{type: 'line', vals: wa, color: 'var(--wt)', connect: true, width: 1.5, opacity: 0.6, dash: '4 3'}, {type: 'line', vals: wv, color: 'var(--wt)', connect: true}, {type: 'dot', vals: wv, color: 'var(--wt)', opacity: .9}], xlabels: false, tip, empty: 'No weigh-ins in this range. Scroll out, or log one.', label: 'Weight'});
-      chart(b.querySelector('[data-c=b]'), {n: R, dates, minSpan: 2, series: [{type: 'line', vals: ba, color: 'var(--bf)', connect: true, width: 1.5, opacity: 0.6, dash: '4 3'}, {type: 'line', vals: bv, color: 'var(--bf)', connect: true}, {type: 'dot', vals: bv, color: 'var(--bf)'}], target: S.settings.goalBf, targetLabel: S.settings.goalBf ? 'goal ' + S.settings.goalBf + '%' : '', dates, xl: i => dShort(dates[i]), tip, empty: 'No body-fat readings in this range', label: 'Body fat'});
+      chart(b.querySelector('[data-c=b]'), {n: R, dates, minSpan: 2, series: [{type: 'line', vals: ba, color: 'var(--bf)', connect: true, width: 1.5, opacity: 0.6, dash: '4 3'}, {type: 'line', vals: bv, color: 'var(--bf)', connect: true}, {type: 'dot', vals: bv, color: 'var(--bf)'}], target: S.settings.goalBf, targetLabel: S.settings.goalBf ? 'goal ' + S.settings.goalBf + '%' : '', dates, xl: i => dShort(dates[i]), tip, empty: 'No body-fat readings in this range', label: 'Body fat', phaseLabel: false});
     }
   },
   body: {
@@ -4563,13 +4685,14 @@ const WT = {
       if (!T.ok) { b.innerHTML = `<div class="empty">${esc(T.why)}</div>`; return; }
       const c = correction(), open = OPEN.has(inst.id + ':d');
       b.innerHTML = `<div class="duo"><div><div class="big num">${fmt(T.kcal)}<span class="unit">kcal</span></div></div><div><div class="big num" style="color:var(--p)">${fmt(T.protein)}<span class="unit">g protein</span></div></div></div>
+        ${T.phase !== 'recomp' && phaseSince() ? `<div class="cap" data-phline>${phSw(T.phase)}${T.ph.label} since ${dShort(phaseSince())} · day ${phaseDay(today())}${T.ph.aim ? ` · aim ${signed(T.ph.aim, 1)} kg a week` : ''}</div>` : ''}
         ${c.adj ? `<div class="row" style="gap:8px"><span class="cap">4-week trend ${signed(c.delta)} kg</span><button class="btn sm" data-apply>Apply ${c.adj > 0 ? '+' : '−'}${Math.abs(c.adj)} kcal</button></div>` : ''}
         ${T.stale > 7 ? `<div class="cap est">Based on a weigh-in ${T.stale} days old</div>` : ''}
         <button class="disc${open ? ' open' : ''}" data-d>How they’re worked out</button>
-        ${open ? `<div class="deriv">${term('bmr', 'BMR')} <b>${fmt(T.bmr)}</b> <span class="dim">(${fmt(T.w, 1)} kg · ${st.height} cm · ${T.age} y)</span><br>× <b>${st.mult}</b> activity = ${term('tdee', 'TDEE')} <b>${fmt(T.tdee)}</b> <span class="dim">(${term('maintenance')})</span>${T.ph.off ? '<br>' + (T.ph.off > 0 ? '+ ' : '− ') + '<b>' + Math.abs(T.ph.off) + '</b> ' + T.ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + '<b>' + Math.abs(st.adjust) + '</b> correction' : ''}<br>protein <b>${st.protPerKg}</b> g/kg, floor ${st.protFloor} g<br><span class="dim">4-week check: ${esc(c.msg)}</span></div>` : ''}`;
+        ${open ? `<div class="deriv">${term('bmr', 'BMR')} <b>${fmt(T.bmr)}</b> <span class="dim">(${fmt(T.w, 1)} kg · ${st.height} cm · ${T.age} y)</span><br>× <b>${st.mult}</b> activity = ${term('tdee', 'TDEE')} <b>${fmt(T.tdee)}</b> <span class="dim">(${term('maintenance')})</span>${T.ph.off ? '<br>' + (T.ph.off > 0 ? '+ ' : '− ') + '<b>' + Math.abs(T.ph.off) + '</b> ' + T.ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + '<b>' + Math.abs(st.adjust) + '</b> ' + esc(st.adjustWhy || 'correction') : ''}<br>protein <b>${st.protPerKg}</b> g/kg, floor ${st.protFloor} g<br><span class="dim">4-week check: ${esc(c.msg)}</span></div>` : ''}`;
       b.querySelector('[data-d]').onclick = () => { OPEN.has(inst.id + ':d') ? OPEN.delete(inst.id + ':d') : OPEN.add(inst.id + ':d'); renderWidget(inst.id); };
       const ap = b.querySelector('[data-apply]');
-      if (ap) ap.onclick = () => writeConfig('settings', {...S.settings, adjust: (+S.settings.adjust || 0) + c.adj, adjustedOn: today()}).then(() => toast('Target moved ' + (c.adj > 0 ? 'up' : 'down') + ' 150 kcal')).catch(() => {});
+      if (ap) ap.onclick = () => writeConfig('settings', withPhaseLog({...S.settings, adjust: (+S.settings.adjust || 0) + c.adj, adjustedOn: today()})).then(() => toast('Target moved ' + (c.adj > 0 ? 'up' : 'down') + ' 150 kcal')).catch(() => {});
     }
   },
   plan: {
@@ -4622,9 +4745,15 @@ const WT = {
       // keeps 100 px or more; only from 320 px (about 10 rows) does each meter get a note under its bar, so a row added
       // to the widget goes to the chart first (Sam: "give the graph more height")
       const BH = b.clientHeight || 200, mode = BH < 170 ? 'line' : BH < 320 ? 'tiles' : 'full';
-      b.innerHTML = `<div class="${mode === 'line' ? 'stats' : 'kpis' + (b.clientWidth && b.clientWidth < 540 ? ' narrow' : '')}" data-kpi></div><div class="cap logrd" data-rd></div><div class="chart" data-c="w"></div>`;
+      // a small widget (one stats line) carries the lift check in that line; a bigger one gives it a line of its own
+      const pk = phaseKey(td), PL = pk !== 'recomp' && phaseSince() ? phaseLifts() : null, pct = x => signed(x.pct * 100, 0) + '%';
+      const cnt = PL ? `<b style="color:var(--ink)">${PL.up.length}</b> up · <b style="color:var(--ink)">${PL.held.length}</b> held · <b style="color:${PL.down.length ? 'var(--bad)' : 'var(--ink)'}">${PL.down.length}</b> down${PL.deep.length >= 2 ? ` · <span style="color:var(--bad)">${PL.deep.length} down two sessions running: add 150 kcal</span>` : ''}` : '';
+      const ttl = PL ? esc([...PL.up, ...PL.held, ...PL.down].map(x => x.n + ' ' + pct(x)).join(' · ') + ' (each lift against its last session before ' + dShort(PL.since) + ')') : '', none = PL && !(PL.up.length + PL.held.length + PL.down.length);
+      const cutLine = PL && mode !== 'line' ? `<div class="cap" data-cutchk title="${ttl}">${phSw(pk)}Lifts on the ${PHASES[pk].label.toLowerCase()}, each against its last session before ${dShort(PL.since)}: ${none ? 'none trained since yet' : cnt}</div>` : '';
+      const cutMini = PL && mode === 'line' && !none ? `<span data-cutchk title="${ttl}">${phSw(pk)}${PHASES[pk].label} lifts ${cnt}</span>` : '';
+      b.innerHTML = `<div class="${mode === 'line' ? 'stats' : 'kpis' + (b.clientWidth && b.clientWidth < 540 ? ' narrow' : '')}" data-kpi></div><div class="cap logrd" data-rd></div>${cutLine}<div class="chart" data-c="w"></div>`;
       const host = b.querySelector('[data-c=w]');
-      const L = {kpi: b.querySelector('[data-kpi]'), rd: b.querySelector('[data-rd]'), mode, cols, td, at, stT, cT: cardioTarget(inst), want: S.plan?.perWeek ? Math.floor(S.plan.perWeek) : 0, byDay};
+      const L = {kpi: b.querySelector('[data-kpi]'), rd: b.querySelector('[data-rd]'), mode, cutMini, cols, td, at, stT, cT: cardioTarget(inst), want: S.plan?.perWeek ? Math.floor(S.plan.perWeek) : 0, byDay};
       logReadout(L, at || td);
       if (!tot && !hasSteps) { host.innerHTML = '<div class="empty">No sessions or steps in the last ' + weeks + ' weeks.</div>'; return; }
       const W = Math.max(80, host.clientWidth), H = Math.max(40, host.clientHeight);
@@ -4664,6 +4793,9 @@ const WT = {
           const d = addDays(start, 7 * w + k), t = dayTotals(d), c = document.createElement('i'); c.dataset.d = d;
           if (!w0 && mon(addDays(d, -7)) !== mon(d)) c.insertAdjacentHTML('beforeend', '<s class="sl"></s>');
           if (k > 0 && mon(addDays(d, -1)) !== mon(d)) c.insertAdjacentHTML('beforeend', '<s class="st"></s>');
+          { const pk = phaseKey(d), pc = PHASES[pk].tint || 'var(--muted)';   // where the phase changed (29 Nov 2026)
+            if (!w0 && phaseKey(addDays(d, -7)) !== pk) c.insertAdjacentHTML('beforeend', `<s class="sl ph" style="background:${pc}"></s>`);
+            if (k > 0 && phaseKey(addDays(d, -1)) !== pk) c.insertAdjacentHTML('beforeend', `<s class="st ph" style="background:${pc}"></s>`); }
           if (d > td) c.classList.add('future');
           else {
             days++;
@@ -4687,7 +4819,10 @@ const WT = {
       // it to pop up on the right, I just want to see it in the Today widget")
       cal.onclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) selectDay(c.dataset.d, false, inst.id); };
       cal.ondblclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) openDay(c.dataset.d); };
-      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}`;
+      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}` + (() => {
+        const end = addDays(start, 7 * weeks - 1), ch = phaseLog().filter((x, i, L) => x.from && x.from > start && x.from <= end && i && (PHASES[L[i - 1].phase] ? L[i - 1].phase : 'recomp') !== (PHASES[x.phase] ? x.phase : 'recomp'));
+        return ch.map(x => { const k = PHASES[x.phase] ? x.phase : 'recomp'; return ` · <span style="white-space:nowrap">${phSw(k)}${PHASES[k].label.toLowerCase()} from ${dShort(x.from)}</span>`; }).join('');
+      })();
     }
   },
   lift: {
@@ -4764,11 +4899,11 @@ const WT = {
         return;
       }
       const dates = rangeDates(R, winEnd(R)), vals = metricDaily(key, dates);
-      const tg = inst.cfg.target === false ? null : (M.target ? M.target() : null);
+      const tg = inst.cfg.target === false ? null : (M.target ? M.target(M.kind === 'intake' ? dates : null) : null), tgL = Array.isArray(tg) ? tg[tg.length - 1] : tg;
       const series = (inst.cfg.chart || (M.kind === 'intake' ? 'bar' : 'line')) === 'bar'
         ? [{type: 'bar', vals, color: M.color, hatch: dates.map(d => d === today() || !!dayTotals(d)?.partial)}]
         : [{type: 'line', vals, color: M.color, connect: true}, {type: 'dot', vals, color: M.color}];
-      chart(host, {n: R, series, target: tg, targetLabel: tg != null ? (M.kind === 'body' ? 'goal ' : 'target ') + fmt(tg, M.d || 0) : '', dates, xl: i => dShort(dates[i]), label: M.label,
+      chart(host, {n: R, series, target: tg, targetLabel: tgL != null ? (M.kind === 'body' ? 'goal ' : 'target ') + fmt(tgL, M.d || 0) : '', dates, xl: i => dShort(dates[i]), label: M.label,
         tip: i => vals[i] == null ? '' : '<b>' + dLong(dates[i]) + '</b><br>' + fmt(vals[i], M.d || 0) + ' ' + M.unit});
     }
   },
@@ -5838,7 +5973,7 @@ function openSettings() {
     b.querySelectorAll('#st-phase button').forEach(x => x.onclick = () => { phase = x.dataset.v; b.querySelectorAll('#st-phase button').forEach(y => y.classList.toggle('on', y === x)); prev(); });
     b.querySelectorAll('input').forEach(i => i.addEventListener('input', prev)); prev();
     b.querySelector('#st-prof').onclick = () => openProfiles();
-    b.querySelector('#st-save').onclick = () => writeConfig('settings', read()).then(() => { toast('Settings saved'); closeSheet(); }).catch(() => {});
+    b.querySelector('#st-save').onclick = () => writeConfig('settings', withPhaseLog(read())).then(() => { toast('Settings saved'); closeSheet(); }).catch(() => {});
     b.querySelector('#st-reset').onclick = () => { const notes = S.layout.filter(w => w.type === 'note'); S.layout = clone(DEFAULT_LAYOUT); const nn = S.layout.find(w => w.type === 'note'); if (nn && notes[0]) nn.cfg.text = notes[0].cfg.text; renderAll(); saveLayout(false); if (S.layoutMode === 'canvas') fit(); closeSheet(); };
     b.querySelector('#st-csv').onclick = exportCsv;
   });
@@ -6640,6 +6775,17 @@ async function coachAsk(btn, box) {
 /* ============================================================
    HELP: why it's built this way, and how it works
    ============================================================ */
+/* Why the cut (29 Nov 2026). The figures come from the data and the phase table, so the paragraph stays true as they move. */
+function cutWhy() {
+  const T = targets(), st = S.settings, ph = PHASES.cut, s0 = phaseSince(), wl = weighins(), B = x => '<b>' + x + '</b>', C = compNow();
+  const p0 = st.baseline?.date, p1 = s0 ? addDays(s0, -1) : null, prevK = s0 ? phaseKey(p1) : null;
+  const wa = p0 ? rollAvg(wl, p0, 'w') : null, wb = p1 ? rollAvg(wl, p1, 'w') : null, ba = p0 ? rollAvg(wl, p0, 'bf') : null, bb = p1 ? rollAvg(wl, p1, 'bf') : null;
+  const before = prevK === 'recomp' && wa && wb ? `Recomp at ${term('maintenance')} ran from ${dShort(p0)} to ${dShort(p1)}: weight ${fmt(wa, 1)} → ${fmt(wb, 1)} kg${ba && bb ? `, body fat ${fmt(ba, 1)} → ${fmt(bb, 1)}%` : ''}. That's what recomp does, but at ${C ? fmt(C.bf, 0) + '%' : 'this'} body fat it's the slow road to leaner. ` : '';
+  const pct = T.ok ? -ph.aim / T.w * 100 : null, perDay = Math.round(-ph.aim * 7700 / 7 / 10) * 10;
+  return `<div class="sec"><h5>Why cut now</h5><p>${before}So from ${s0 ? dShort(s0) : 'now'} it's a cut, to get leaner first, at ${B(signed(ph.aim, 1) + ' kg a week')}${pct ? ` (${fmt(pct, 1)}% of body weight)` : ''}. That's the slower arm of a trial in elite athletes lifting four times a week (Garthe et al. 2011): at 0.7% a week they lost more fat (31% vs 23%) and gained more lean mass and upper-body strength than at 1.4%.</p>
+        <p>0.5 kg of fat is about ${fmt(-ph.aim * 7700)} kcal, so the target sits ${B(fmt(perDay) + ' kcal a day')} under ${term('maintenance')}${T.ok ? ' (' + fmt(T.tdee) + ')' : ''}. Protein stays at ${st.protPerKg} g per kg${T.ok ? ' (' + fmt(T.protein) + ' g)' : ''}, inside the 2.3–3.1 g per kg of lean mass suggested for lean lifters in a deficit (Helms et al. 2014).</p>
+        <p>Lifting stays as heavy as before: it's the signal to keep the muscle. The Training log compares every lift with its last session before the cut. Two or more lifts down two sessions running means the deficit is costing muscle, and the answer is ${B('+150 kcal')}, not lighter weights. After the cut, a lean-gain phase (+200 kcal) builds towards the goal.</p></div>`;
+}
 function openHelp(tab = 'why') {
   openSheet('How this works', b => {
     const T = targets(), st = S.settings, C = compNow(), G = compGoal(), ph = PHASES[st.phase] || PHASES.recomp, c = correction();
@@ -6648,9 +6794,9 @@ function openHelp(tab = 'why') {
       <div class="sec"><h5>The goal</h5><p>${G ? `${B(fmt(G.w, 0) + ' kg at ' + fmt(G.bf, 0) + '% body fat')}, which is ${B(fmt(G.lean, 1) + ' kg')} lean and ${B(fmt(G.fat, 1) + ' kg')} fat.` : 'Set a goal in Settings.'}
         ${C && G ? ` Today you’re ${fmt(C.w, 1)} kg at ${fmt(C.bf, 1)}%: ${fmt(C.lean, 1)} kg lean and ${fmt(C.fat, 1)} kg fat. So the job is ${B(signed(G.lean - C.lean) + ' kg lean')} and ${B(signed(G.fat - C.fat) + ' kg fat')}. Extra weight only counts if it arrives as lean mass, which is why the dashboard tracks composition, not just the scale.` : ''}
         ${G && st.height ? ` At ${st.height} cm, ${fmt(G.lean, 1)} kg lean is a ${term('ffmi', 'fat-free mass index')} of ${B(fmt(G.lean / (st.height / 100) ** 2, 1))} (${fmt(G.lean / (st.height / 100) ** 2 + 6.1 * (1.8 - st.height / 100), 1)} height-adjusted): ${ffmiBand(ffmi(G.lean, st.height).adj)}, and ${ffmi(G.lean, st.height).adj > 22.6 ? 'more' : 'about as much'} muscle for your height as the 80 kg, 178–180 cm physiques in your reference photos (about 22.5 adjusted). The full working is under How it works.` : ''}</p></div>
-      <div class="sec"><h5>Why recomp, not bulk or cut</h5><p>At around ${C ? fmt(C.bf, 0) : '17'}% body fat, training hard on a new mesocycle with high protein, you can add muscle and lose fat at the same time. ${term('recomp', 'Recomp')} eats at ${term('maintenance')}. The plan assumes ${B('+' + fmt(PHASES.recomp.rate.lean, 1) + ' kg lean and ' + fmt(PHASES.recomp.rate.fat, 1) + ' kg fat every 4 weeks')} (health-targets §4b). Lean mass is the slow part, so the goal is months away, not weeks.${C && G && G.w - C.w > 3 ? ` Recomp holds the scale roughly flat, but the goal needs ${B(signed(G.w - C.w) + ' kg')} on it. So the long route, your ${term('macrocycle')}, is recomp now, then a lean-gain phase (a +200 kcal ${term('surplus', 'surplus')}) once this mesocycle ends or body fat reads around 15%, then a short cut at the end.` : ''}</p></div>
-      <div class="sec"><h5>Calories: ${T.ok ? fmt(T.kcal) + ' kcal' : 'needs a weigh-in'}</h5><div class="deriv">${T.ok ? `BMR (Mifflin-St Jeor) = 10 × ${fmt(T.w, 1)} kg + 6.25 × ${st.height} cm − 5 × ${T.age} + 5 = ${B(fmt(T.bmr))}<br>× ${st.mult} activity = ${B(fmt(T.tdee))}${ph.off ? '<br>' + (ph.off > 0 ? '+ ' : '− ') + Math.abs(ph.off) + ' for ' + ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + Math.abs(st.adjust) + ' correction' : ''}<br>→ ${B(fmt(T.kcal) + ' kcal')}, rounded to 10` : esc(T.why)}</div>
-        <p>Weight is the 7-day average, so one salty dinner doesn’t move the target. The activity multiplier is ${st.mult}: four to five sessions a week and a desk job. It was 1.66 while there was a cycle commute; without one, 1.55 fits. Every 4 weeks the trend gets checked: in recomp, anywhere from −0.5 to +1.0 kg is on track. Outside that, the Targets widget offers ±150 kcal. ${c.msg ? 'Right now: ' + esc(c.msg.charAt(0).toLowerCase() + c.msg.slice(1)) : ''}</p></div>
+      ${T.phase === 'cut' ? cutWhy() : `<div class="sec"><h5>Why recomp, not bulk or cut</h5><p>At around ${C ? fmt(C.bf, 0) : '17'}% body fat, training hard on a new mesocycle with high protein, you can add muscle and lose fat at the same time. ${term('recomp', 'Recomp')} eats at ${term('maintenance')}. The plan assumes ${B('+' + fmt(PHASES.recomp.rate.lean, 1) + ' kg lean and ' + fmt(PHASES.recomp.rate.fat, 1) + ' kg fat every 4 weeks')} (health-targets §4b). Lean mass is the slow part, so the goal is months away, not weeks.${C && G && G.w - C.w > 3 ? ` Recomp holds the scale roughly flat, but the goal needs ${B(signed(G.w - C.w) + ' kg')} on it. So the long route, your ${term('macrocycle')}, is recomp now, then a lean-gain phase (a +200 kcal ${term('surplus', 'surplus')}) once this mesocycle ends or body fat reads around 15%, then a short cut at the end.` : ''}</p></div>`}
+      <div class="sec"><h5>Calories: ${T.ok ? fmt(T.kcal) + ' kcal' : 'needs a weigh-in'}</h5><div class="deriv">${T.ok ? `BMR (Mifflin-St Jeor) = 10 × ${fmt(T.w, 1)} kg + 6.25 × ${st.height} cm − 5 × ${T.age} + 5 = ${B(fmt(T.bmr))}<br>× ${st.mult} activity = ${B(fmt(T.tdee))}${ph.off ? '<br>' + (ph.off > 0 ? '+ ' : '− ') + Math.abs(ph.off) + ' for ' + ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + Math.abs(st.adjust) + ' ' + esc(st.adjustWhy || 'correction') : ''}<br>→ ${B(fmt(T.kcal) + ' kcal')}, rounded to 10` : esc(T.why)}</div>
+        <p>Weight is the 7-day average, so one salty dinner doesn’t move the target. The activity multiplier is ${st.mult}: four to five sessions a week and a desk job. ${st.multNote ? esc(st.multNote) : 'It was 1.66 while there was a cycle commute; without one, 1.55 fits.'} Every 4 weeks the trend gets checked: in ${ph.label.toLowerCase()}, anywhere from ${signed(ph.zone[0], 1)} to ${signed(ph.zone[1], 1)} kg is on track. Outside that, the Targets widget offers ±150 kcal. ${c.msg ? 'Right now: ' + esc(c.msg.charAt(0).toLowerCase() + c.msg.slice(1)) : ''}</p></div>
       <div class="sec"><h5>Protein: ${T.ok ? fmt(T.protein) + ' g' : '–'}</h5><p>${st.protPerKg} g per kg of 7-day average weight, never below ${st.protFloor} g. Research finds gains level off around 1.6 g/kg, with an upper estimate near 2.2 (Morton 2018). A recomp sits at the top end because you’re building on no surplus. The floor stops a low weigh-in from cutting it. Spread it over 3–5 meals.</p></div>
       <div class="sec"><h5>Protein timing</h5><p>Total daily protein matters far more than timing. When total intake is matched, the timing effect largely disappears (Schoenfeld, Aragon & Krieger 2013). The parts that do help:</p>
         <ol class="rank"><li>${B('Spread it:')} each feed lifts ${term('mps', 'muscle protein synthesis')} for a few hours, so 3–5 feeds of about 0.4 g/kg (${T.ok ? fmt(0.4 * T.w, 0) : '30'} g for you), 3–4 hours apart.</li><li>${B('After training:')} 30–40 g within a couple of hours. Whey is ideal: fast and leucine-rich. The window is hours wide, especially if you ate protein in the few hours before.</li><li>${B('Carbs and insulin:')} adding carbs to enough protein doesn’t raise muscle building any further (Staples 2011), and protein alone lifts insulin enough. Carbs after training refill glycogen, which matters if you train again within a day. Fruit afterwards is fine, but as food, not as an insulin trick.</li><li>${B('Before bed:')} 30–40 g of slow milk protein (casein: cottage cheese, Skyr, Greek yoghurt, milk) keeps amino acids up overnight. Pre-sleep protein gave bigger gains over 12 weeks (Snijders 2015), partly because that group ate more protein overall.</li><li>${B('Before training:')} a normal meal 2–3 hours before, or a small carb-and-protein snack an hour before.</li></ol></div>

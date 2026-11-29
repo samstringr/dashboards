@@ -163,4 +163,27 @@ import { parseSteps } from '../src/index.js';
   check('steps: future, too old and nonsense dropped', parseSteps(`${addDaysU(td, 1)}=5;2020-01-01=5;hello`, td).length === 0);
   check('steps: 400-day window for the one-off import (18 Nov 2026)', parseSteps(`${addDaysU(td, -200)}=6000;${addDaysU(td, -399)}=5;${addDaysU(td, -401)}=5`, td).length === 2);
 }
+// 29 Nov 2026: phase history: a cut starts, past days keep their maintenance target (made-up weights and figures)
+import { engineAt } from '../src/model.js';
+import { phaseLifts } from '../src/weekly.js';
+{ const T0 = today(), D = n => addDaysU(T0, -n), cutFrom = D(3);
+  const st = { height: 180, dob: '1990-01-01', sex: 'm', protPerKg: 2, protFloor: 0, phase: 'cut', mult: 1.6, adjust: -200,
+    phaseLog: [{ from: null, phase: 'recomp', mult: 1.5, adjust: 0 }, { from: cutFrom, phase: 'cut', mult: 1.6, adjust: -200 }] };
+  const days = Array.from({ length: 30 }, (_, i) => ({ date: D(i + 1), items: [{ kcal: 2500, p: 150 }], body: i % 2 ? undefined : { w: 80 } }));
+  const ctx = { settings: st, config: {}, days };
+  const before = targets(ctx, D(5)), after = targets(ctx, D(1)), e0 = engineAt(st, D(5)), e1 = engineAt(st, D(1));
+  // made-up: BMR 10*80 + 6.25*180 - 5*age + 5; recomp 1.5x, cut 1.6x - 300 - 200
+  const age = new Date(T0).getFullYear() - 1990 - (T0.slice(5) < '01-01' ? 1 : 0), bmr = 800 + 1125 - 5 * age + 5;
+  check('phase: a day before the cut keeps the maintenance target', before.kcal === Math.round(bmr * 1.5 / 10) * 10 && before.phase === 'recomp' && e0.since === null, JSON.stringify({ k: before.kcal, bmr }));
+  check('phase: a day in the cut gets the cut target, and its start date', after.kcal === Math.round((bmr * 1.6 - 500) / 10) * 10 && after.phase === 'cut' && e1.since === cutFrom, JSON.stringify({ k: after.kcal, s: e1.since }));
+  check('phase: no history = the live settings for every day (as before)', targets({ ...ctx, settings: { ...st, phaseLog: undefined } }, D(20)).phase === 'cut');
+  const eb = energyBalance(ctx, D(1)), bl = balanceLine({ eb, T: after });
+  check('phase: a cut under 3 weeks old is not judged on its rate, maintenance still given', eb.verdict === 'early' && bl.good && /too early to judge/.test(bl.text) && /maintenance is about/.test(bl.text), bl.text);
+  // lifts: one up, one held, one down twice running
+  const g = (date, n, kg, r) => ({ date, workouts: [{ kind: 'gym', ex: [{ n, sets: [{ kg, r }] }] }] });
+  const ld = [g(D(10), 'Press', 50, 8), g(D(2), 'Press', 52.5, 8), g(D(10), 'Row', 60, 10), g(D(2), 'Row', 60, 10),
+    g(D(12), 'Squat', 100, 8), g(D(2), 'Squat', 95, 7), g(D(1), 'Squat', 95, 6)];
+  const PL = phaseLifts({ days: ld }, cutFrom, T0);
+  check('phase: lifts on the cut against their last session before it', PL.up.map(x => x.n).join() === 'Press' && PL.held.map(x => x.n).join() === 'Row' && PL.down.map(x => x.n).join() === 'Squat' && PL.deep.length === 1, JSON.stringify(PL));
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED (with stubs)');

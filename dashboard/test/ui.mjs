@@ -529,6 +529,42 @@ if (process.env.SHOTS) {   // one-off screenshots for a visual check; not part o
   check('profiles: Delete asks once in the row, then deletes; Sam has no Delete', mid === 2 && prof.length === 1 && prof[0].main && await page.evaluate(() => !document.querySelector('#sheet-b [data-pid=sam] [data-del]')), JSON.stringify({ mid, after: prof.map(x => x.name) }));
   await page.click('#sheet-x');
 }
+// 29 Nov 2026: a cut starts 3 days ago (made-up settings and lifts). Past days keep the maintenance target; every dated
+// widget marks where the phase changed; the Training log compares lifts with their last session before the cut.
+{ const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10), cutFrom = dd(3);
+  await mcpNode('log_workout', { date: dd(9), kind: 'gym', label: 'Test press day', exercises: [{ name: 'Test press', sets: [{ kg: 50, reps: 8 }] }, { name: 'Test row', sets: [{ kg: 60, reps: 10 }] }] });
+  await mcpNode('log_workout', { date: dd(1), kind: 'gym', label: 'Test press day', exercises: [{ name: 'Test press', sets: [{ kg: 52.5, reps: 8 }] }, { name: 'Test row', sets: [{ kg: 55, reps: 8 }] }] });
+  await mcpNode('log_weight', { date: dd(1), weight_kg: 80.4 });   // made-up
+  const st0 = (await mcpNode('get_snapshot', {})).structuredContent.config.settings;
+  await mcpNode('put_config', { id: 'settings', doc: { ...st0, phase: 'cut', mult: 1.6, adjust: -200, adjustWhy: 'made-up reason', phaseFrom: cutFrom,
+    phaseLog: [{ from: null, phase: 'recomp', mult: 1.55, adjust: 0 }, { from: cutFrom, phase: 'cut', mult: 1.6, adjust: -200 }] } });
+  await page.waitForTimeout(3500);
+  await page.evaluate(() => document.querySelector('.widget[data-id=targets] [data-d]')?.click()); await page.waitForTimeout(400);
+  const ph = await page.evaluate(([cutFrom]) => {
+    const w = id => document.querySelector(`.widget[data-id=${id}]`), k = w('intake')?.querySelector('[data-c=k] svg');
+    const segs = [...(k?.querySelectorAll('line.tgseg') || [])].map(l => +l.getAttribute('y1')), labs = [...(k?.querySelectorAll('text.plab') || [])].map(t => t.textContent);
+    return { band: !!k?.querySelector('rect.phband[data-ph=cut]'), mark: !!k?.querySelector('line.phmark[data-ph=cut]'), segs, labs,
+      tNow: w('targets')?.querySelector('.big.num')?.textContent || '',
+      wMark: !!w('weight')?.querySelector('[data-c=w] line.phmark'), wStat: w('weight')?.querySelector('[data-phstat]')?.textContent || '',
+      cal: !!w('calendar')?.querySelector(`i[data-d="${cutFrom}"] s.ph`), calSum: w('calendar')?.querySelector('[data-sum]')?.textContent || '',
+      tgt: w('targets')?.querySelector('[data-phline]')?.textContent || '', chk: w('targets')?.querySelector('.deriv')?.textContent || '',
+      log: w('workouts')?.querySelector('[data-cutchk]')?.textContent || '', logMark: !!w('workouts')?.querySelector('line.phmark') };
+  }, [cutFrom]);
+  // the earlier stretch is labelled with its own number, higher than today's (a smaller y is higher on screen)
+  const nB = +(ph.labs.find(x => /^[\d,]+$/.test(x)) || '0').replace(/,/g, ''), nN = +ph.tNow.replace(/[^\d]/g, '');
+  check('phase: Intake tints the cut days, marks the change, and steps its target line down from the maintenance one', ph.band && ph.mark && ph.segs.length === 2 && ph.segs[0] < ph.segs[1] && nB > nN && ph.labs.includes('Cut'), JSON.stringify({ segs: ph.segs, labs: ph.labs, nN }));
+  check('phase: Weight & body fat marks the change and says how long the cut has run', ph.wMark && /Cut since/.test(ph.wStat), ph.wStat);
+  check('phase: Consistency draws the boundary and names it', ph.cal && /cut from/.test(ph.calSum), ph.calSum.slice(-40));
+  check('phase: Targets shows the phase and its day; the 4-week check waits for three weeks of the cut', /Cut since .* day 4/.test(ph.tgt) && /starts judging it/.test(ph.chk), ph.tgt + ' | ' + ph.chk);
+  check('phase: Training log marks the change and compares lifts with their last session before the cut', ph.logMark && /1 up · 0 held · 1 down/.test(ph.log), ph.log);
+  await page.screenshot({ path: OUT + 'phase.png' });
+  // Settings: changing the phase starts a new entry from today; the cut entry keeps its own values
+  await page.click('[data-act=settings]'); await page.waitForTimeout(400);
+  await page.evaluate(() => document.querySelector('#st-phase button[data-v=recomp]').click()); await page.evaluate(() => document.querySelector('#st-save').click()); await page.waitForTimeout(1500);
+  const st1 = (await mcpNode('get_snapshot', {})).structuredContent.config.settings, L = st1.phaseLog || [];
+  check('phase: saving a new phase in Settings adds it from today and keeps the history', L.length === 3 && L[1].phase === 'cut' && L[1].mult === 1.6 && L[2].from === td && L[2].phase === 'recomp' && st1.phaseFrom === td, JSON.stringify(L));
+  await mcpNode('put_config', { id: 'settings', doc: st0 }); await page.waitForTimeout(2500);
+}
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();
 console.log(out.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
