@@ -24,16 +24,27 @@ export function ageAt(dob, date) {
   const [by, bm, bd] = dob.split('-').map(Number), [y, m, d] = date.split('-').map(Number);
   let a = y - by; if (m < bm || (m === bm && d < bd)) a--; return a;
 }
-export const PHASES = { recomp: { label: 'Recomp', off: 0 }, gain: { label: 'Lean gain', off: 200 }, cut: { label: 'Cut', off: -300 } };
+export const PHASES = { recomp: { label: 'Recomp', off: 0 }, gain: { label: 'Lean gain', off: 200 }, cut: { label: 'Cut', off: -300, aim: -0.5 } };
+/* Phase history (29 Nov 2026), as in the dashboard: settings.phaseLog = [{from, phase, mult, adjust}], oldest first,
+   `from` null on the first; a day uses the entry in force on it, so a past day keeps its maintenance target after a cut
+   starts. The last entry always reads the live settings. */
+export function engineAt(st, d) {
+  const log = (Array.isArray(st?.phaseLog) && st.phaseLog.length ? st.phaseLog : [{ from: null }]).slice().sort((a, b) => (a.from || '') < (b.from || '') ? -1 : 1);
+  log[log.length - 1] = { ...log[log.length - 1], phase: st?.phase || 'recomp', mult: st?.mult, adjust: +st?.adjust || 0 };
+  let i = 0; log.forEach((x, k) => { if (!x.from || x.from <= d) i = k; });
+  const key = x => PHASES[x.phase] ? x.phase : 'recomp', phase = key(log[i]);
+  let k = i; while (k > 0 && key(log[k - 1]) === phase) k--;
+  return { ...log[i], phase, since: log[k].from };
+}
 export function targets(ctx, at = today()) {
   const st = ctx.settings || {}; const wl = weighins(ctx.days).filter(x => x.w && x.date <= at);
   if (!st.height || !st.dob || !wl.length) return { ok: false };
   const last = wl[wl.length - 1], w = rollAvg(wl, last.date, 'w');
   const bmr = 10 * w + 6.25 * st.height - 5 * ageAt(st.dob, at) + (st.sex === 'f' ? -161 : 5);
-  const ph = PHASES[st.phase] || PHASES.recomp;
-  const kcal = Math.round((bmr * (st.mult || 1.55) + ph.off + (+st.adjust || 0)) / 10) * 10;
+  const E = engineAt(st, at), ph = PHASES[E.phase];
+  const kcal = Math.round((bmr * (+E.mult || 1.55) + ph.off + (+E.adjust || 0)) / 10) * 10;
   const protein = Math.max(+st.protFloor || 0, Math.round((st.protPerKg || 2.15) * w / 5) * 5);
-  return { ok: true, w, kcal, protein, ph, last: last.date };
+  return { ok: true, w, kcal, protein, ph, phase: E.phase, since: E.since, last: last.date };
 }
 export function allWorkouts(days) {
   const out = []; for (const d of days) for (const w of (d.workouts || [])) out.push({ ...w, date: d.date });

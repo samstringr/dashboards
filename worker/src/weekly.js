@@ -15,7 +15,7 @@
    Each review is also kept in the 'coach' config document (the last 26), so the dashboard can show it with an unread
    count. Written by code from the log; Claude only writes the coach's paragraph, from these facts and no others. */
 import { esc, fmt, mean, uid, addDays, diffDays, dLong, normName, today } from './util.js';
-import { dayTotals, targets, weighins, rollAvg, allWorkouts, lastPerf, cardioIntensity, addLoadDue } from './model.js';
+import { dayTotals, targets, weighins, rollAvg, allWorkouts, lastPerf, cardioIntensity, addLoadDue, engineAt, PHASES } from './model.js';
 import { getConfig, putConfig } from './store.js';
 import { awayOn } from './extras.js';
 import { coachNote } from './coach.js';
@@ -24,7 +24,8 @@ const e1 = s => s && s.r > 0 ? (s.kg > 0 ? s.kg * (1 + s.r / 30) : s.r) : null; 
 const kgS = k => k == null ? 'BW' : fmt(k, k % 1 ? 1 : 0);
 export const CARDIO_TARGET = 150, STEP_TARGET = 10000;
 // kg per week each phase aims for (the dashboard's PHASES zones, per 4 weeks, divided by 4)
-const ZONE = { recomp: [-0.125, 0.25], gain: [0.125, 0.375], cut: [-0.375, -0.125] };
+// cut (29 Nov 2026): −0.3 to −0.6 a week around the 0.5 kg a week Sam chose (it was −0.125 to −0.375, centred on a −300 cut)
+const ZONE = { recomp: [-0.125, 0.25], gain: [0.125, 0.375], cut: [-0.6, -0.3] };
 
 /* Energy balance over the 28 days to `end` (27 Nov 2026, second version). The first compared two 7-day averages two
    weeks apart, and one high weigh-in standing alone in its week made a month that was really flat read as a large
@@ -40,8 +41,34 @@ export function energyBalance(ctx, end) {
   for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dx = diffDays(wl[i].date, wl[j].date); if (dx) sl.push((wl[j].w - wl[i].w) / dx); }
   sl.sort((p, q) => p - q);
   const mid = sl.length >> 1, perDay = sl.length % 2 ? sl[mid] : (sl[mid - 1] + sl[mid]) / 2;
-  const intake = mean(food.map(t => t.kcal)), slope = perDay * 7, phase = ZONE[ctx.settings?.phase] ? ctx.settings.phase : 'recomp', z = ZONE[phase];
-  return { intake, n: food.length, weighins: wl.length, slope, maint: intake - slope * 7700 / 7, phase, verdict: slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
+  const E = engineAt(ctx.settings, end), intake = mean(food.map(t => t.kcal)), slope = perDay * 7, phase = ZONE[E.phase] ? E.phase : 'recomp', z = ZONE[phase];
+  // a phase younger than three weeks isn't judged on its rate (29 Nov 2026): the four weeks are mostly the phase before
+  // it, so a new cut would read as "not losing". Maintenance still stands: it's intake against the trend, whatever the plan.
+  const early = E.since && diffDays(E.since, end) < 21;
+  return { intake, n: food.length, weighins: wl.length, slope, maint: intake - slope * 7700 / 7, phase, since: E.since, verdict: early ? 'early' : slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
+}
+/* Lifts on a cut (29 Nov 2026, Sam: "make sure that I'm still progressing and not cutting too much so that the lifts are
+   being sacrificed"). Each lift trained since the phase began against its last session before it (within 6 weeks), by
+   the best set's Epley estimate, reps for a bodyweight lift. Up +1%, down −3% (a session-to-session wobble is about 2%).
+   Two or more lifts down two sessions running: the deficit is costing muscle, so eat 150 more, keep the loads. The
+   dashboard's Training log runs the same rule. */
+export function phaseLifts(ctx, since, end) {
+  const out = { up: [], held: [], down: [], deep: [] }; if (!since) return out;
+  const best = sets => Math.max(0, ...(sets || []).filter(x => x.r > 0).map(x => x.kg > 0 ? x.kg * (1 + x.r / 30) : +x.r));
+  const by = new Map();
+  for (const w of allWorkouts(ctx.days)) if (w.kind === 'gym' && w.date <= end) for (const e of (w.ex || [])) {
+    const v = best(e.sets); if (!v || !e.n) continue; const k = normName(e.n);
+    (by.get(k) || by.set(k, { n: e.n, h: [] }).get(k)).h.push({ date: w.date, v });
+  }
+  for (const { n, h } of by.values()) {
+    h.sort((a, b) => a.date < b.date ? -1 : 1);
+    const pre = h.filter(x => x.date < since && diffDays(x.date, since) <= 42).pop(), inP = h.filter(x => x.date >= since);
+    if (!pre || !inP.length) continue;
+    const r = inP.map(x => x.v / pre.v - 1), L = { n, pct: r[r.length - 1] };
+    (L.pct >= 0.01 ? out.up : L.pct <= -0.03 ? out.down : out.held).push(L);
+    if (r.length >= 2 && r.slice(-2).every(x => x <= -0.03)) out.deep.push(L);
+  }
+  return out;
 }
 function creatineDays(ctx, end) {
   const first = ctx.days.filter(d => d.supps?.creatine).map(d => d.date).sort()[0];
@@ -84,11 +111,13 @@ export function weeklyFacts(ctx, end) {
     cardioN: other.length, cT: +ctx.plan?.cardioMin > 0 ? +ctx.plan.cardioMin : CARDIO_TARGET, lightN: light.length, lightMin: light.reduce((a, x) => a + (+x.w.min || 0), 0),
     steps: mean(stepD.map(d => +d.steps)), stepDays: stepD.length, stepHit: stepD.filter(d => +d.steps >= stepT).length, stepT,
     wNow, wPrev: wNow != null ? wPrev : null, weighed: wl.filter(x => inWk(x.date)).length, ups, downs, loadDue, lifts: seen.size, prevFrom,
-    eb: energyBalance(ctx, end), creatine: creatineDays(ctx, end) };
+    eb: energyBalance(ctx, end), creatine: creatineDays(ctx, end), ph: (() => { const E = engineAt(ctx.settings, end);
+      return E.phase !== 'recomp' && E.since && E.since <= end ? { key: E.phase, label: PHASES[E.phase].label, since: E.since, day: diffDays(E.since, end) + 1, lifts: phaseLifts(ctx, E.since, end) } : null; })() };
 }
 // what the energy balance means, in a sentence (null when there isn't enough to say)
 export function balanceLine(F) {
   const b = F.eb; if (!b) return null;   // not enough weigh-ins or logged days in four weeks: say nothing rather than guess
+  if (b.verdict === 'early') return { good: true, text: `${b.phase === 'cut' ? 'Cut' : 'Lean gain'} since ${dLong(b.since)}: too early to judge its rate (from ${dLong(addDays(b.since, 21))}). Over the last four weeks, mostly before it: weight ${b.slope >= 0 ? '+' : '−'}${fmt(Math.abs(b.slope), 2)} kg a week on ${fmt(b.intake)} kcal a day, so maintenance is about ${fmt(Math.round(b.maint / 10) * 10)}.` };
   const kgw = v => `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v), 2)} kg a week`, trend = `${kgw(b.slope)} over four weeks, ${b.weighins} weigh-ins`;
   const cr = F.creatine && F.creatine <= 28 && b.slope >= -0.05 ? ` Creatine (day ${F.creatine}) holds a little extra water at first, so a steady scale can hide some fat loss.` : '';
   // steady weight says maintenance is what he ATE; that only vouches for the target when he ate about the target
@@ -105,6 +134,9 @@ export function weeklyHtml(F) {
   if (F.want != null) (F.gym >= F.want ? good : fix).push(F.gym >= F.want ? `Trained ${F.gym} times (plan: ${F.want}–${F.want + 1} a week)` : `${F.gym} gym session${F.gym === 1 ? '' : 's'} against ${F.want}–${F.want + 1} planned${F.gym && F.missed.length ? `; not trained this week: ${F.missed.map(esc).join(', ')}` : ''}`);
   if (bl) (bl.good ? good : fix).push(esc(bl.text));
   if (F.ups.length) good.push(`${F.ups.length} lift${F.ups.length === 1 ? '' : 's'} up on last time: ${F.ups.slice(0, 3).map(u => esc(u.said)).join('; ')}`);
+  const PL = F.ph?.lifts, nPL = PL ? PL.up.length + PL.held.length + PL.down.length : 0;
+  if (PL && PL.deep.length >= 2) fix.push(`${PL.deep.length} lifts down two sessions running on the ${F.ph.label.toLowerCase()} (${PL.deep.slice(0, 3).map(x => esc(x.n)).join(', ')}): the deficit is costing strength. Add 150 kcal a day and keep the loads`);
+  else if (nPL) (PL.down.length > PL.up.length ? fix : good).push(`Lifts on the ${F.ph.label.toLowerCase()}, each against its last session before ${dLong(F.ph.since)}: ${PL.up.length} up, ${PL.held.length} held, ${PL.down.length} down${PL.down.length ? ` (${PL.down.slice(0, 3).map(x => esc(x.n)).join(', ')})` : ''}`);
   if (F.loadDue.length) good.push(`Ready for more load next time: ${F.loadDue.slice(0, 4).map(esc).join(', ')}`);
   if (F.open && F.logged >= F.open - 1) good.push(`Food logged on ${F.logged} of ${F.open} days`); else if (F.open) fix.push(`Food logged on ${F.logged} of ${F.open} days: the targets are only as good as the log`);
   if (F.hit != null && F.logged) (F.hit >= Math.max(1, F.logged - 1) ? good : fix).push(`Protein floor (${F.T.protein} g) hit on ${F.hit} of ${F.logged} logged days`);
@@ -114,13 +146,15 @@ export function weeklyHtml(F) {
   if (F.steps != null) (F.steps >= F.stepT ? good : fix).push(`Steps ${fmt(F.steps)} a day against ${fmt(F.stepT)}${F.steps < F.stepT ? `: a ${fmt(Math.min(60, Math.ceil((F.stepT - F.steps) / 100 / 5) * 5))}-minute walk a day closes it` : ''}`);
   if (!F.weighed) fix.push('No weigh-in this week: Mon, Wed and Fri mornings keep the trend honest');
   if (F.downs.length && !F.ups.length) fix.push(`${F.downs.length} lift${F.downs.length === 1 ? '' : 's'} down on last time`);
-  const focus = F.want != null && F.gym < F.want ? `Get to ${F.want} sessions${F.missed.length ? `, starting with ${esc(F.missed[0])}` : ''}: the plan only works at its frequency.`
+  const focus = PL && PL.deep.length >= 2 ? 'Eat 150 more a day and keep every load: two lifts falling twice in a row means the deficit is eating into muscle.'
+    : F.want != null && F.gym < F.want ? `Get to ${F.want} sessions${F.missed.length ? `, starting with ${esc(F.missed[0])}` : ''}: the plan only works at its frequency.`
     : F.hit != null && F.logged && F.hit < F.logged - 1 ? `Protein: ${F.T.protein} g every day. Front-load it: 40 g by lunch makes the floor easy.`
     : F.open && F.logged < F.open - 1 ? 'Log every day, even roughly.'
     : short > 30 ? `Cardio: ${fmt(Math.ceil(short / 2))} vigorous minutes, about 20 after each of your next sessions.`
     : F.ups.length ? 'Same again: one more rep or the next load on every first set.' : 'One more rep on the first set of each lift.';
   const stats = [`🏋️ <b>${F.gym}</b> gym${F.codes.length ? ' (' + F.codes.map(esc).join(', ') + ')' : ''}${F.cardioN ? ` · ${F.cardioN} cardio or sport${F.cardioMin ? ', ' + fmt(F.cardioMin) + ' min' : ''}` : ''}${F.lightN ? ` · ${F.lightN} light cardio${F.lightMin ? ', ' + fmt(F.lightMin) + ' min (not counted)' : ''}` : ''}`,
     `🏃 <b>${fmt(F.cardioEq)}</b> / ${F.cT} min cardio${F.cardioVig ? ` (vigorous ×2)` : ''}`,
+    F.ph ? `🎯 <b>${esc(F.ph.label)}</b> since ${dLong(F.ph.since)} · day ${F.ph.day}` : '',
     F.logged ? `🍽 <b>${fmt(F.kcal)}</b> kcal · <b>${fmt(F.prot)}</b> g protein a day${F.T.ok ? ` (targets ${fmt(F.T.kcal)} / ${F.T.protein})` : ''}` : '🍽 Nothing complete logged',
     F.away ? `🏝 Away ${F.away === 1 ? dLong(F.awayFrom) : dLong(F.awayFrom) + ' – ' + dLong(F.awayTo)}: not counted` : '',
     F.steps != null ? `👟 <b>${fmt(F.steps)}</b> steps a day (${F.stepHit} of ${F.stepDays} day${F.stepDays === 1 ? '' : 's'} at ${fmt(F.stepT / 1000)}k)` : '',
@@ -129,7 +163,7 @@ export function weeklyHtml(F) {
 }
 // the coach's note and the focus sit at the bottom in a quote block, as in the session review
 export const joinWeekly = (H, note) => [H.head, H.stats, H.good, H.fix, `<blockquote>🧭 <b>Coach</b>${note ? '\n' + esc(note) : ''}\n🎯 <b>Next week:</b> ${H.focus}</blockquote>`].filter(Boolean).join('\n\n');
-const WEEKLY_SYSTEM = `You are Sam's coach writing the retrospective at the bottom of his weekly review; the numbers are listed above it, so don't repeat them line by line. British English, plain text only (no markdown, lists or emoji), four to six sentences. Open with a one-line verdict on the week. Then say what the numbers MEAN, picking the one or two that matter most: for example weight steady on the target calories means maintenance is confirmed and he is executing the recomp correctly; lifts going up means progressive overload is working; missed sessions mean those muscles got less than the plan needs. Then what to do next week and why, and end with one short line of encouragement, like a good coach: direct, warm, never gushing. Use ONLY the facts given: never state a number, load or target that is not in them, and never contradict them. Sam's aim is muscle growth with strength rising, at about 12% body fat.`;
+const WEEKLY_SYSTEM = `You are Sam's coach writing the retrospective at the bottom of his weekly review; the numbers are listed above it, so don't repeat them line by line. British English, plain text only (no markdown, lists or emoji), four to six sentences. Open with a one-line verdict on the week. Then say what the numbers MEAN, picking the one or two that matter most: for example weight steady on the target calories means maintenance is confirmed and he is executing the recomp correctly; lifts going up means progressive overload is working; missed sessions mean those muscles got less than the plan needs. Then what to do next week and why, and end with one short line of encouragement, like a good coach: direct, warm, never gushing. Use ONLY the facts given: never state a number, load or target that is not in them, and never contradict them. Sam's aim is muscle growth with strength rising, at about 12% body fat. When the facts say he's on a cut, the aim for now is to get leaner while keeping every lift: strength held or rising is the win, and lifts falling means eat a little more, never lift lighter.`;
 export async function weeklyReview(env, ctx, end, { store = true } = {}) {
   const F = weeklyFacts(ctx, end), H = weeklyHtml(F);
   const note = await coachNote(env, 'weekly review', [H.stats, H.good, H.fix, 'Focus: ' + H.focus].join('\n').replace(/<[^>]+>/g, ''), WEEKLY_SYSTEM, 25000);
