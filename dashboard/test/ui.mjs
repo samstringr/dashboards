@@ -38,7 +38,7 @@ const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' | '))); page.on('console', m => { if (m.type() === 'error' && !/ERR_|net::|Failed to load resource/.test(m.text())) errors.push(m.text()); });
 await page.exposeFunction('__mcp', async (name, args) => JSON.stringify(await mcpNode(name, args)));
 await page.addInitScript(mode => { window.__F3D_STATIC = true;
-  localStorage.setItem('hf.mode', JSON.stringify(mode));
+  if (sessionStorage.getItem('__auto')) localStorage.removeItem('hf.modeSet'); else localStorage.setItem('hf.modeSet', JSON.stringify(mode));   // __auto: let the page pick by width
   const call = async (server, tool, input) => {
     window.__calls = (window.__calls || []).concat(tool);
     if ((window.__blockTools || []).includes(tool)) throw { code: 'tool_unavailable', message: 'Tool is not available on this connector or is blocked by your organization' };   // a connector with a stale tool list
@@ -564,6 +564,41 @@ if (process.env.SHOTS) {   // one-off screenshots for a visual check; not part o
   const st1 = (await mcpNode('get_snapshot', {})).structuredContent.config.settings, L = st1.phaseLog || [];
   check('phase: saving a new phase in Settings adds it from today and keeps the history', L.length === 3 && L[1].phase === 'cut' && L[1].mult === 1.6 && L[2].from === td && L[2].phase === 'recomp' && st1.phaseFrom === td, JSON.stringify(L));
   await mcpNode('put_config', { id: 'settings', doc: st0 }); await page.waitForTimeout(2500);
+}
+// 14 Dec 2026: the page opened at a stale zoom with widgets off the edge. It now fits itself on opening unless the
+// saved view was set by hand at this window size and still shows most of the widgets.
+if (process.argv[2] !== 'phone') {
+  const onScreen = () => page.evaluate(() => { const r = document.querySelector('#viewport').getBoundingClientRect(), ws = [...document.querySelectorAll('#world .widget')].map(n => n.getBoundingClientRect());
+    const L = Math.min(...ws.map(b => b.left)), T = Math.min(...ws.map(b => b.top)), R = Math.max(...ws.map(b => b.right)), B = Math.max(...ws.map(b => b.bottom));
+    return { inside: L >= r.left - 1 && T >= r.top - 1 && R <= r.right + 1 && B <= r.bottom + 1, n: ws.length, box: [L, T, R, B].map(Math.round), vp: [r.left, r.top, r.right, r.bottom].map(Math.round) }; });
+  await page.evaluate(() => localStorage.setItem('hf.view', JSON.stringify({ x: 900, y: 700, z: 0.5 })));   // an old-style saved view, pushed off to one side
+  await page.reload(); await page.waitForTimeout(3500);
+  const a = await onScreen();
+  check('view: a stale saved view is replaced by a fit, every widget on screen', a.inside && a.n >= 10, JSON.stringify(a));
+  // a view set by hand at this size that still shows the widgets is kept
+  await page.evaluate(() => { const v = JSON.parse(localStorage.getItem('hf.view')); localStorage.setItem('hf.view', JSON.stringify({ ...v, x: v.x + 30, fit: false })); });
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('hf.view')).x);
+  await page.reload(); await page.waitForTimeout(3500);
+  const tr = await page.evaluate(() => document.querySelector('#world').style.transform);
+  check('view: a hand-set view at the same window size is kept', Math.abs(parseFloat(tr.slice(tr.indexOf('(') + 1)) - kept) < 0.01, tr + ' / ' + kept);
+  // a fitted view follows the window
+  await page.click('#z-fit').catch(() => {}); await page.waitForTimeout(600);
+  const sz = page.viewportSize(); await page.setViewportSize({ width: sz.width - 300, height: sz.height }); await page.waitForTimeout(900);
+  const b = await onScreen(); await page.setViewportSize(sz); await page.waitForTimeout(900);
+  check('view: a fitted view refits when the window narrows', b.inside, JSON.stringify(b));
+}
+// 14 Dec 2026: a window that first opens narrow no longer keeps the single-column layout once it's wide
+if (process.argv[2] !== 'phone') {
+  const sz = page.viewportSize();
+  await page.evaluate(() => { sessionStorage.setItem('__auto', '1'); localStorage.setItem('hf.mode', JSON.stringify('stack')); });   // the old key, stuck on stack
+  await page.setViewportSize({ width: 700, height: sz.height }); await page.reload(); await page.waitForTimeout(3000);
+  const narrow = await page.evaluate(() => document.body.classList.contains('stack-mode'));
+  await page.setViewportSize(sz); await page.waitForTimeout(1500);
+  const wide = await page.evaluate(() => ({ stack: document.body.classList.contains('stack-mode'), saved: localStorage.getItem('hf.modeSet'), n: document.querySelectorAll('#world .widget').length }));
+  await page.reload(); await page.waitForTimeout(3000);
+  const again = await page.evaluate(() => document.body.classList.contains('stack-mode'));
+  check('mode: opens as a single column when narrow, turns into the canvas when widened, and nothing sticks', narrow && !wide.stack && !wide.saved && wide.n >= 10 && !again, JSON.stringify({ narrow, wide, again }));
+  await page.evaluate(() => sessionStorage.removeItem('__auto')); await page.reload(); await page.waitForTimeout(2500);
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();
