@@ -3558,7 +3558,8 @@ const S = {
   layout: clone(DEFAULT_LAYOUT), layoutFromStore: false,
   sel: today(),
   view: lsGet('hf.view', null) || {x: 40, y: 40, z: 1},
-  layoutMode: lsGet('hf.mode', null) || (window.innerWidth < 760 ? 'stack' : 'canvas'),
+  // canvas or single column (14 Dec 2026): follows the width unless chosen with the toggle (see setLayoutMode)
+  layoutMode: lsGet('hf.modeSet', null) || (window.innerWidth < 760 ? 'stack' : 'canvas'),
   gotDays: false, gotConfig: false, dragging: false, rev: 0, remoteErr: null, migrated: null, readOnly: false
 };
 let DB = null, SAMPLE = null, DOWNLOADS = null, IMG_OK = false, MCP = null;
@@ -4961,7 +4962,28 @@ function applyView() {
   const cm = s < 16 ? 5 : 1; $('#sb-bar').style.width = (s * cm) + 'px'; $('#sb-l').textContent = cm + ' cm';
 }
 let viewTmr;
-function saveView() { clearTimeout(viewTmr); viewTmr = setTimeout(() => lsSet('hf.view', S.view), 400); }
+/* OPENING VIEW (14 Dec 2026). The canvas view was kept per browser and restored exactly as left, so opening the page in
+   a different window size (another screen, a narrower viewer, the chat panel open) or after a stray pan put it at the
+   wrong zoom with widgets pushed off the edge, and the layout looked broken though nothing in it had changed. Now the
+   view is saved with the window size it was made for and whether it was a fit; on opening, the page fits itself unless
+   the saved view was set by hand at this same size and still shows most of the widgets. A fitted view also follows the
+   window when it's resized. */
+function saveView(fitted = false) {
+  clearTimeout(viewTmr); if (fitted) S.viewFit = {x: S.view.x, y: S.view.y, z: S.view.z};
+  const r = viewport.getBoundingClientRect(), f = S.viewFit, isFit = !!f && f.x === S.view.x && f.y === S.view.y && f.z === S.view.z;
+  viewTmr = setTimeout(() => lsSet('hf.view', {x: S.view.x, y: S.view.y, z: S.view.z, vw: Math.round(r.width), vh: Math.round(r.height), fit: isFit}), 400);
+}
+const viewIsFit = () => { const f = S.viewFit; return !!f && f.x === S.view.x && f.y === S.view.y && f.z === S.view.z; };
+function viewSuits() {
+  const v = lsGet('hf.view', null); if (!v || !S.layout.length) return false;
+  const r = viewport.getBoundingClientRect();
+  if (v.fit || !v.vw || !v.vh || Math.abs(v.vw - r.width) > 60 || Math.abs(v.vh - r.height) > 60) return false;
+  const x0 = Math.min(...S.layout.map(w => w.x)) * CELL, y0 = Math.min(...S.layout.map(w => w.y)) * CELL;
+  const x1 = Math.max(...S.layout.map(w => w.x + w.w)) * CELL, y1 = Math.max(...S.layout.map(w => w.y + w.h)) * CELL;
+  const L = v.x + x0 * v.z, T = v.y + y0 * v.z, R = v.x + x1 * v.z, B = v.y + y1 * v.z;
+  const ix = Math.max(0, Math.min(R, r.width) - Math.max(L, 0)), iy = Math.max(0, Math.min(B, r.height) - Math.max(T, 0));
+  return ix * iy >= 0.6 * (R - L) * (B - T);   // most of the widgets' area on screen
+}
 function zoomAt(cx, cy, z2) {
   z2 = clamp(z2, ZMIN, ZMAX); const r = viewport.getBoundingClientRect(); const mx = cx - r.left, my = cy - r.top; const k = z2 / S.view.z;
   S.view.x = mx - (mx - S.view.x) * k; S.view.y = my - (my - S.view.y) * k; S.view.z = z2; applyView(); saveView();
@@ -5033,7 +5055,7 @@ function fit() {
   const x1 = Math.max(...S.layout.map(w => w.x + w.w)) * CELL, y1 = Math.max(...S.layout.map(w => w.y + w.h)) * CELL;
   const z = clamp(Math.min((r.width - 64) / (x1 - x0), (r.height - 96) / (y1 - y0)), ZMIN, 1.2);
   S.view = {z, x: (r.width - (x1 - x0) * z) / 2 - x0 * z, y: Math.max(28, (r.height - 40 - (y1 - y0) * z) / 2) - y0 * z};
-  applyView(); saveView();
+  applyView(); saveView(true);
 }
 
 function buildWidget(inst) {
@@ -5128,8 +5150,14 @@ function renderAll() {
   for (const [id, node] of nodes) if (!seen.has(id)) { node.remove(); nodes.delete(id); const v = V3.get(id); if (v) { v.dispose(); V3.delete(id); } }
   for (const inst of list) if (seen.has(inst.id)) renderBody(nodes.get(inst.id), inst);
 }
-function setLayoutMode(m) {
-  S.layoutMode = m; lsSet('hf.mode', m);
+/* LAYOUT MODE (14 Dec 2026). The mode used to be saved the first time the page opened, so a window that first opened
+   narrow (an artifact window or panel can start small before it takes its full size) kept the single-column phone
+   layout for good: odd sizes, a different order, widgets apparently missing. Now the page follows its own width
+   (single column under 760 px, on load and on every resize), and only a mode chosen with the toggle is remembered,
+   under a new key, so the old key's stuck values are ignored. */
+const autoMode = () => window.innerWidth < 760 ? 'stack' : 'canvas';
+function setLayoutMode(m, chosen = false) {
+  S.layoutMode = m; if (chosen) lsSet('hf.modeSet', m);
   document.body.classList.toggle('stack-mode', m === 'stack');
   viewport.hidden = m !== 'canvas'; stack.hidden = m !== 'stack';
   $('#mode-btn').innerHTML = m === 'canvas'
@@ -5338,7 +5366,9 @@ $('#eb-done').onclick = () => setEditing(false);
 $('#eb-undo').onclick = undoLayout;
 $('#eb-fill').onclick = fillScreen;
 $('#eb-presets').onclick = openPresets;
-window.addEventListener('resize', () => { clearTimeout(window._rt); window._rt = setTimeout(() => { if (S.layoutMode === 'stack') renderAll(); }, 200); });
+window.addEventListener('resize', () => { const wasFit = viewIsFit(); clearTimeout(window._rt); window._rt = setTimeout(() => {
+  if (!lsGet('hf.modeSet', null) && autoMode() !== S.layoutMode) { setLayoutMode(autoMode()); if (S.layoutMode === 'canvas') fit(); return; }   // the width crossed 760 px
+  if (S.layoutMode === 'stack') renderAll(); else if (wasFit || viewIsFit()) fit(); }, 200); });
 
 /* ============================================================
    PERSISTENCE
@@ -5438,7 +5468,7 @@ async function init() {
   if (!db) { startLocal(); if (S.remoteErr) showRemoteBanner(S.remoteErr); return; }
   DB = db; S.mode = 'db';
   const slow = setTimeout(() => { if (!S.gotDays) setSync('err', 'Can’t reach saved data yet'); }, 10000);
-  let firstFit = !lsGet('hf.view', null);
+  let firstFit = true;   // fit once the layout is in, unless the saved view suits this window (viewSuits)
   DB.collection('days').onSnapshot(snap => {
     const m = new Map(); for (const d of snap.docs) { const v = d.data(); if (v) m.set(d.id, v); }
     S.days = m;
@@ -5450,9 +5480,9 @@ async function init() {
     for (const d of snap.docs) { const v = d.data(); if (v && applyConfigDoc(d.id, v) === 'layout') layoutChanged = true; }
     S.gotConfig = true;
     renderAll();
-    if (layoutChanged && firstFit && S.layoutMode === 'canvas') { firstFit = false; fit(); }
+    if (layoutChanged && firstFit && S.layoutMode === 'canvas') { firstFit = false; if (!viewSuits()) fit(); }
   }, e => dbError(e));
-  if (firstFit && S.layoutMode === 'canvas') fit();
+  if (S.layoutMode === 'canvas' && !viewSuits()) fit();   // the local layout until the saved one arrives
   if (S.remoteErr) showRemoteBanner(S.remoteErr);
 }
 
@@ -5478,9 +5508,8 @@ async function pull() {
 }
 function startRemote(p) {
   S.mode = 'remote'; S.gotDays = S.gotConfig = true;
-  const firstFit = !lsGet('hf.view', null);
   applySnapshot(p, true); setSync('ok', 'Health DB'); renderAll();
-  if (firstFit && S.layoutMode === 'canvas') fit();
+  if (S.layoutMode === 'canvas' && !viewSuits()) fit();
   MCP.watchTool(SRV, 'get_rev', {}, ev => {
     if (ev.type === 'data') { if ((+ev.result?.payload?.rev || 0) > S.rev) pull(); }
     else remoteError(ev.error);
@@ -5548,7 +5577,7 @@ function startLocal() {
     S.library = L.library || []; S.plan = L.plan || null; S.supps = L.supps || null; S.away = L.away || {ranges: []}; if (Array.isArray(L.layout) && L.layout.length) S.layout = L.layout;
   }
   setSync('local', 'This browser only');
-  renderAll(); if (!lsGet('hf.view', null) && S.layoutMode === 'canvas') fit();
+  renderAll(); if (S.layoutMode === 'canvas' && !viewSuits()) fit();
 }
 
 /* ============================================================
@@ -5618,7 +5647,7 @@ document.querySelector('.actions').addEventListener('click', e => {
   const a = e.target.closest('[data-act]')?.dataset.act; if (!a) return;
   if (a === 'food') openFood(); else if (a === 'weigh') openWeigh(); else if (a === 'session') openSession({}); else if (a === 'cardio') openCardio({});
   else if (a === 'widgets') openPalette(); else if (a === 'photos') openPhotos(); else if (a === 'settings') openSettings(); else if (a === 'help') openHelp(); else if (a === 'coach') openCoach(); else if (a === 'profiles') openProfiles();
-  else if (a === 'mode') setLayoutMode(S.layoutMode === 'canvas' ? 'stack' : 'canvas');
+  else if (a === 'mode') { setLayoutMode(S.layoutMode === 'canvas' ? 'stack' : 'canvas', true); if (S.layoutMode === 'canvas' && !viewSuits()) fit(); }
 });
 const field = (label, html) => `<label class="field"><span>${label}</span>${html}</label>`;
 const numIn = (id, v, step = 'any', extra = '') => `<input class="inp" id="${id}" type="number" inputmode="decimal" step="${step}" value="${v ?? ''}" ${extra}>`;
