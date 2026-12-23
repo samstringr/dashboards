@@ -4716,9 +4716,12 @@ const WT = {
         <div class="scroll"><table class="extab"><tbody>${s.ex.map(e => {
           const done = tw ? (tw.ex || []).find(x => normName(x.n) === normName(e.n)) : null;
           const lp = tw ? (done ? {date: dd, sets: done.sets} : null) : at ? liftHistory(e.n).filter(x => x.date <= at).pop() || null : lastPerf(e.n), hint = at ? null : progressHint(e);
+          // a lift in the plan that this day's session skipped shows its most recent sets, dimmed, not "not logged"
+          // (23 Dec 2026, Sam: B&B was cut short and the two lifts he didn't do read "not logged", "which is untrue")
+          const prev = tw && !done ? liftHistory(e.n).filter(x => x.date < dd).pop() || null : null;
           return `<tr><td><button class="exlink" data-lift="${esc(e.n)}" title="Show in Lift progress">${esc(e.n)}</button>${hint ? ' <span class="up" title="First set hit the top of the range at the planned effort">↑ load</span>' : ''}</td>
             <td class="r" title="${e.rpe ? 'RPE ' + e.rpe + ' = ' + (10 - e.rpe) + ' rep' + (10 - e.rpe === 1 ? '' : 's') + ' in reserve' + (e.rpe >= 10 ? ' (failure)' : '') + ' · ' : ''}rest ${restMin(e)} min between sets">${e.sets}×${esc(e.reps)}${e.rpe ? ' @' + e.rpe : ''}<span class="dim"> · ${restMin(e)}′</span></td>
-            <td class="r op" title="${tw ? 'Logged ' + dShort(dd) : lp ? 'Last: ' + dShort(lp.date) : 'Opening load from the plan: ' + esc(e.opener || '–')}"${tw && done ? ' style="color:var(--ink)"' : ''}>${lp ? esc(setsText(lp.sets)) : tw ? '<span class="dim">not logged</span>' : '<span class="dim">' + esc(e.opener || '–') + '</span>'}</td></tr>`;
+            <td class="r op" title="${tw ? (done ? 'Logged ' + dShort(dd) : (at ? 'Not done on ' + dShort(at) : 'Not done today') + (prev ? ' · last: ' + dShort(prev.date) : ' · opening load from the plan')) : lp ? 'Last: ' + dShort(lp.date) : 'Opening load from the plan: ' + esc(e.opener || '–')}"${tw && done ? ' style="color:var(--ink)"' : ''}${prev ? ' data-prev' : ''}>${lp ? esc(setsText(lp.sets)) : prev ? '<span class="dim">' + esc(setsText(prev.sets)) + '</span>' : '<span class="dim">' + esc(e.opener || '–') + '</span>'}</td></tr>`;
         }).join('')}</tbody></table></div>`;
       b.querySelectorAll('[data-tab]').forEach(x => x.onclick = () => { PLAN_AUTO.delete(inst.id); PLAN_TAB.set(inst.id, x.dataset.tab); renderWidget(inst.id); });
       // linked widgets (14 Nov 2026): an exercise here opens in every Lift progress widget
