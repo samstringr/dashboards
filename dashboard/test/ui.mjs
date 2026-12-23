@@ -591,7 +591,9 @@ if (process.argv[2] !== 'phone') {
 if (process.argv[2] !== 'phone') {
   const sz = page.viewportSize();
   await page.evaluate(() => { sessionStorage.setItem('__auto', '1'); localStorage.setItem('hf.mode', JSON.stringify('stack')); });   // the old key, stuck on stack
-  await page.setViewportSize({ width: 700, height: sz.height }); await page.reload(); await page.waitForTimeout(3000);
+  // settle before the reload: straight after the previous resize the reload could race the storage write (flaky, 23 Dec 2026)
+  await page.waitForTimeout(500); await page.setViewportSize({ width: 700, height: sz.height }); await page.waitForTimeout(500);
+  await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(3000);
   const narrow = await page.evaluate(() => document.body.classList.contains('stack-mode'));
   await page.setViewportSize(sz); await page.waitForTimeout(1500);
   const wide = await page.evaluate(() => ({ stack: document.body.classList.contains('stack-mode'), saved: localStorage.getItem('hf.modeSet'), n: document.querySelectorAll('#world .widget').length }));
@@ -599,6 +601,16 @@ if (process.argv[2] !== 'phone') {
   const again = await page.evaluate(() => document.body.classList.contains('stack-mode'));
   check('mode: opens as a single column when narrow, turns into the canvas when widened, and nothing sticks', narrow && !wide.stack && !wide.saved && wide.n >= 10 && !again, JSON.stringify({ narrow, wide, again }));
   await page.evaluate(() => sessionStorage.removeItem('__auto')); await page.reload(); await page.waitForTimeout(2500);
+}
+// 23 Dec 2026: a session cut short. The plan's lifts that weren't done show their most recent sets, not "not logged".
+{ const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
+  const pl = (await mcpNode('get_snapshot', {})).structuredContent.config.plan, ses = pl.sessions[1], [a, b] = ses.ex;   // made-up sets on the plan's own lifts
+  await mcpNode('log_workout', { date: dd(6), kind: 'gym', label: ses.name, planCode: ses.code, exercises: [{ name: a.n, sets: [{ kg: 40, reps: 9 }] }, { name: b.n, sets: [{ kg: 33, reps: 11 }, { kg: 33, reps: 10 }] }] });
+  await mcpNode('log_workout', { date: td, kind: 'gym', label: ses.name, planCode: ses.code, exercises: [{ name: a.n, sets: [{ kg: 42, reps: 8 }] }] });
+  await page.waitForTimeout(2500);
+  await page.evaluate(code => document.querySelector(`.widget[data-id=plan] [data-tab="${code}"]`)?.click(), ses.code); await page.waitForTimeout(400);
+  const rows = await page.evaluate(() => [...document.querySelectorAll('.widget[data-id=plan] .extab tr')].map(r => ({ t: r.innerText, prev: !!r.querySelector('[data-prev]') })));
+  check('plan: a lift skipped in today\'s session shows its last sets, not "not logged"', rows.length > 1 && /42 kg × 8/.test(rows[0].t) && rows[1].prev && /33 kg × 11, 10/.test(rows[1].t) && !rows.some(r => /not logged/.test(r.t)), JSON.stringify(rows.slice(0, 3)));
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();
