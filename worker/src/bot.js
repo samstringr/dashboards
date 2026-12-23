@@ -136,13 +136,16 @@ export async function onCallback(env, cq) {
     if (!sw || sw.token !== token) return send(env, 'That offer has expired. Edit the plan on the dashboard instead.');
     await delKV(env, 'swap');
     if (act === 'swn') return send(env, 'Left the plan as it is.');
-    const plan = await getConfig(env, 'plan'), ses = plan?.sessions?.find(s => s.code === sw.code), done = [];
-    for (const { from, to } of sw.swaps) { const e = ses?.ex.find(x => normName(x.n) === normName(from)); if (e) { e.n = to; e.opener = 'calibrate'; done.push(`${from} → ${to}`); } }
+    const plan = await getConfig(env, 'plan'), ses = plan?.sessions?.find(s => s.code === sw.code), done = [], rows = [];
+    for (const { from, to } of sw.swaps) { const e = ses?.ex.find(x => normName(x.n) === normName(from)); if (e) { rows.push({ to, before: { ...e } }); e.n = to; e.opener = 'calibrate'; done.push(`${from} → ${to}`); } }
     if (!done.length) return send(env, 'The plan has changed since then, so I left it alone.');
-    plan.note = (plan.note ? plan.note + ' ' : '') + `${dLong(today())}: ${done.join('; ')} on ${sw.code} (swapped in the gym).`;
+    const noteAdd = (plan.note ? ' ' : '') + `${dLong(today())}: ${done.join('; ')} on ${sw.code} (swapped in the gym).`;
+    plan.note = (plan.note || '') + noteAdd;
     await putConfig(env, 'plan', plan);
-    return send(env, `✅ Plan updated · ${esc(sw.code)}: ${done.map(esc).join('; ')}. Same sets and reps; the dashboard follows.`);
+    const ut = uid(); await setKV(env, 'planUndo', { token: ut, code: sw.code, rows, noteAdd }); await setKV(env, 'last', { kind: 'plan', token: ut });
+    return send(env, `✅ Plan updated · ${esc(sw.code)}: ${done.map(esc).join('; ')}. Same sets and reps; the dashboard follows.`, buttons([[['↩️ Undo', 'pu:' + ut]]]));
   }
+  if (act === 'pu') { await strip(); return undoPlanSwap(env, token); }
   if (act === 'sp' || act === 'sa') return onSuppCallback(env, await loadCtx(env), cq);
 }
 
@@ -341,9 +344,30 @@ export async function commitPending(env, p, fromButton) {
     return send(env, `📗 Saved <b>${esc(rc.name)}</b>. Next time just send “${rc.servingG || 350} g ${esc(rc.name.toLowerCase())}”.`);
   }
 }
+/* Undo a plan change made from the bot (23 Dec 2026: after a short session Sam tapped "Yes, change the plan" by mistake
+   and had to ask for Back & biceps back). The swap keeps what it replaced, each exercise as it was and the line it added
+   to the plan's note, under KV 'planUndo'. Three ways back: the ↩️ Undo on the ✅ message (works until the next plan
+   change, whatever is logged in between), /undo while it's the last thing done, and /undoplan. Only the swapped
+   exercises go back, so any other change to the plan since (on the dashboard, say) is kept. */
+export async function undoPlanSwap(env, token) {
+  const u = await getKV(env, 'planUndo');
+  if (!u || (token && u.token !== token)) return send(env, 'Nothing to undo on the plan, or that was already undone.');
+  const plan = await getConfig(env, 'plan'), ses = plan?.sessions?.find(s => s.code === u.code), back = [];
+  for (const r of u.rows || []) {
+    const i = ses ? ses.ex.findIndex(x => normName(x.n) === normName(r.to)) : -1;
+    if (i >= 0) { ses.ex[i] = r.before; back.push(`${r.to} → ${r.before.n}`); }
+  }
+  await delKV(env, 'planUndo');
+  const last = await getKV(env, 'last'); if (last?.kind === 'plan') await delKV(env, 'last');
+  if (!back.length) return send(env, 'The plan has changed since then, so I left it alone.');
+  if (u.noteAdd && plan.note?.endsWith(u.noteAdd)) plan.note = plan.note.slice(0, -u.noteAdd.length);
+  await putConfig(env, 'plan', plan);
+  return send(env, `↩️ Plan change undone · ${esc(u.code)}: ${back.map(esc).join('; ')}. Openers as before; the dashboard follows.`);
+}
 export async function undoLast(env, token) {
   const last = await getKV(env, 'last');
   if (!last || (token && last.token !== token)) return send(env, 'Nothing to undo, or that was already undone.');
+  if (last.kind === 'plan') return undoPlanSwap(env, last.token);
   if (last.kind === 'food') await mutateDay(env, last.date, d => { d.items = (d.items || []).filter(i => !last.ids.includes(i.id)); });
   if (last.kind === 'workout') await mutateDay(env, last.date, d => { d.workouts = (d.workouts || []).filter(w => w.id !== last.id); });
   if (last.kind === 'weight') await mutateDay(env, last.date, d => { if (last.prev) d.body = last.prev; else delete d.body; });
@@ -375,7 +399,8 @@ Just tell me things:
 /foods · your presets and saved foods
 /photos · progress photos (front, side, back). When a set is due, just send them: no caption, no /done
 /away · pause reminders (<i>/away 7</i> or <i>/away 2026-12-28</i>); /back to end
-/undo · undo the last thing logged`);
+/undo · undo the last thing logged (a plan change too)
+/undoplan · undo the last plan change made here`);
   if (c === '/today') return sendDayCard(env, today());
   if (c === '/edit') return sendDayCard(env, today(), 'edit', 'Tap ✕ on anything to remove it.');
   if (c === '/workout') return sendWorkout(env, rest[0] || null);
@@ -385,6 +410,7 @@ Just tell me things:
   if (c === '/photos') return openPhotoSession(env, send);
   if (c === '/done') return (await photoSessionOpen(env)) ? closePhotoSession(env, send) : send(env, 'Nothing to finish.');
   if (c === '/undo') return undoLast(env, null);
+  if (c === '/undoplan') return undoPlanSwap(env, null);
   if (c === '/supps') return sendSupps(env, await loadCtx(env), today());
   if (c === '/back') { const ctx = await loadCtx(env); return (await endAway(env, ctx, today())) || send(env, 'You weren’t marked as away. Carry on.'); }
   if (c === '/away') {
