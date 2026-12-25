@@ -38,7 +38,7 @@ const page = await ctx.newPage();
 const errors = []; page.on('pageerror', e => errors.push(e.message + ' @ ' + String(e.stack || '').split('\n').slice(1, 3).join(' | '))); page.on('console', m => { if (m.type() === 'error' && !/ERR_|net::|Failed to load resource/.test(m.text())) errors.push(m.text()); });
 await page.exposeFunction('__mcp', async (name, args) => JSON.stringify(await mcpNode(name, args)));
 await page.addInitScript(mode => { window.__F3D_STATIC = true;
-  if (sessionStorage.getItem('__auto')) localStorage.removeItem('hf.modeSet'); else localStorage.setItem('hf.modeSet', JSON.stringify(mode));   // __auto: let the page pick by width
+  if (location.hash === '#auto') localStorage.removeItem('hf.modeSet'); else localStorage.setItem('hf.modeSet', JSON.stringify(mode));   // #auto: let the page pick by width (a hash, not sessionStorage: it can't race a reload)
   const call = async (server, tool, input) => {
     window.__calls = (window.__calls || []).concat(tool);
     if ((window.__blockTools || []).includes(tool)) throw { code: 'tool_unavailable', message: 'Tool is not available on this connector or is blocked by your organization' };   // a connector with a stale tool list
@@ -575,11 +575,13 @@ if (process.argv[2] !== 'phone') {
   await page.reload(); await page.waitForTimeout(3500);
   const a = await onScreen();
   check('view: a stale saved view is replaced by a fit, every widget on screen', a.inside && a.n >= 10, JSON.stringify(a));
-  // a view set by hand at this size that still shows the widgets is kept
+  // a view set by hand at this size that still shows the widgets is kept (wait out the view's 400 ms save first, or it
+  // can land after this edit and overwrite it)
+  await page.waitForTimeout(1200);
   await page.evaluate(() => { const v = JSON.parse(localStorage.getItem('hf.view')); localStorage.setItem('hf.view', JSON.stringify({ ...v, x: v.x + 30, fit: false })); });
   const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('hf.view')).x);
   await page.reload(); await page.waitForTimeout(3500);
-  const tr = await page.evaluate(() => document.querySelector('#world').style.transform);
+  const tr = await page.evaluate(() => document.querySelector('#world').style.transform + ' | saved ' + localStorage.getItem('hf.view') + ' | ' + innerWidth + 'x' + innerHeight + ' | widgets ' + document.querySelectorAll('#world .widget').length);
   check('view: a hand-set view at the same window size is kept', Math.abs(parseFloat(tr.slice(tr.indexOf('(') + 1)) - kept) < 0.01, tr + ' / ' + kept);
   // a fitted view follows the window
   await page.click('#z-fit').catch(() => {}); await page.waitForTimeout(600);
@@ -590,17 +592,16 @@ if (process.argv[2] !== 'phone') {
 // 14 Dec 2026: a window that first opens narrow no longer keeps the single-column layout once it's wide
 if (process.argv[2] !== 'phone') {
   const sz = page.viewportSize();
-  await page.evaluate(() => { sessionStorage.setItem('__auto', '1'); localStorage.setItem('hf.mode', JSON.stringify('stack')); });   // the old key, stuck on stack
-  // settle before the reload: straight after the previous resize the reload could race the storage write (flaky, 23 Dec 2026)
-  await page.waitForTimeout(500); await page.setViewportSize({ width: 700, height: sz.height }); await page.waitForTimeout(500);
-  await page.reload({ waitUntil: 'load' }); await page.waitForTimeout(3000);
+  const url = page.url().split('#')[0];
+  await page.evaluate(() => localStorage.setItem('hf.mode', JSON.stringify('stack')));   // the old key, stuck on stack
+  await page.setViewportSize({ width: 700, height: sz.height }); await page.goto(url + '#auto'); await page.reload(); await page.waitForTimeout(3000);   // a hash alone doesn't reload the page
   const narrow = await page.evaluate(() => document.body.classList.contains('stack-mode'));
   await page.setViewportSize(sz); await page.waitForTimeout(1500);
   const wide = await page.evaluate(() => ({ stack: document.body.classList.contains('stack-mode'), saved: localStorage.getItem('hf.modeSet'), n: document.querySelectorAll('#world .widget').length }));
   await page.reload(); await page.waitForTimeout(3000);
   const again = await page.evaluate(() => document.body.classList.contains('stack-mode'));
   check('mode: opens as a single column when narrow, turns into the canvas when widened, and nothing sticks', narrow && !wide.stack && !wide.saved && wide.n >= 10 && !again, JSON.stringify({ narrow, wide, again }));
-  await page.evaluate(() => sessionStorage.removeItem('__auto')); await page.reload(); await page.waitForTimeout(2500);
+  await page.goto(url); await page.reload(); await page.waitForTimeout(2500);
 }
 // 23 Dec 2026: a session cut short. The plan's lifts that weren't done show their most recent sets, not "not logged".
 { const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
@@ -611,6 +612,17 @@ if (process.argv[2] !== 'phone') {
   await page.evaluate(code => document.querySelector(`.widget[data-id=plan] [data-tab="${code}"]`)?.click(), ses.code); await page.waitForTimeout(400);
   const rows = await page.evaluate(() => [...document.querySelectorAll('.widget[data-id=plan] .extab tr')].map(r => ({ t: r.innerText, prev: !!r.querySelector('[data-prev]') })));
   check('plan: a lift skipped in today\'s session shows its last sets, not "not logged"', rows.length > 1 && /42 kg × 8/.test(rows[0].t) && rows[1].prev && /33 kg × 11, 10/.test(rows[1].t) && !rows.some(r => /not logged/.test(r.t)), JSON.stringify(rows.slice(0, 3)));
+}
+// 25 Dec 2026: occasions, days not tracked on purpose (Christmas), shown apart from Away
+{ const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
+  const a0 = (await mcpNode('get_snapshot', {})).structuredContent.config.away || { ranges: [] };
+  await mcpNode('put_config', { id: 'away', doc: { ranges: [{ from: dd(6), to: dd(5), note: 'Trip' }, { from: dd(3), to: dd(2), note: 'Made-up occasion', kind: 'occasion' }] } });
+  await page.waitForTimeout(3000);
+  const oc = await page.evaluate(([o1, o2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]');
+    return { occ: [o1, o2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('occ')), tripOcc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('occ'),
+      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', occMark: !!ik?.querySelector('[data-mark=occ], [data-away=occ]') }; }, [dd(3), dd(2), dd(6)]);
+  check('occasion: Consistency outlines both days and counts them apart from away; Intake marks them and names them in its key', oc.occ.every(Boolean) && !oc.tripOcc && /2 occasions/.test(oc.sum) && /\d+ away/.test(oc.sum) && /occasion/.test(oc.leg) && oc.occMark, JSON.stringify(oc));
+  await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();

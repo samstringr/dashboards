@@ -82,12 +82,18 @@ export function quietState(ctx, date) {
   if (last && diffDays(last, date) > 2) return { quiet: true, why: 'gap', last };
   return { quiet: false };
 }
-export async function setAway(env, ctx, from, to, note) {
+/* Occasions (25 Dec 2026, Sam: "a day like Christmas, I'm not going to track any calories… something new other than
+   away, just because away implies a trip"). An occasion is an away range with kind 'occasion': the same quiet, the same
+   place outside targets, averages and streaks, but named for what it is. It covers the day itself unless an end is
+   given (an occasion is a day or two, not open-ended like a trip). */
+export async function setAway(env, ctx, from, to, note, kind) {
+  const occ = kind === 'occasion'; if (occ && !to) to = from;
   const ranges = awayRanges(ctx).filter(r => !(r.from <= from && (!r.to || from <= r.to)));
-  ranges.push({ from, to: to || null, ...(note ? { note: String(note).slice(0, 60) } : {}) });
+  ranges.push({ from, to: to || null, ...(note ? { note: String(note).slice(0, 60) } : {}), ...(occ ? { kind: 'occasion' } : {}) });
   ranges.sort((a, b) => a.from < b.from ? -1 : 1);
   await putConfig(env, 'away', { ranges }); ctx.config.away = { ranges };
   const days = to ? diffDays(from, to) + 1 : null;
+  if (occ) return send(env, `🎉 <b>Occasion${note ? ': ' + esc(note) : ''}</b> · ${dLong(from)}${to !== from ? ' to ' + dLong(to) + ` (${days} days)` : ''}\nNot tracking: no reminders, and ${days > 1 ? 'these days stay' : 'the day stays'} out of targets, averages and streaks. Log anything you like; none of it counts against you. /back ends it early.`);
   return send(env, `🏝 <b>Away${note ? ': ' + esc(note) : ''}</b> · ${dLong(from)}${to ? ' to ' + dLong(to) + ` (${days} day${days > 1 ? 's' : ''})` : ', until you send /back or log something'}\nReminders are off. Log anything you like while you’re away; nothing is required. Those days stay blank and don’t count against you.`);
 }
 export async function endAway(env, ctx, td, quiet) {
