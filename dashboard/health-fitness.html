@@ -3875,11 +3875,7 @@ function chart(host, o) {
   // away days with no bar to outline: a bracket under the baseline across the run
   if (o.away) { const bars = o.series.find(x => x.type === 'bar');   // o.away: true or 'away' for a trip, 'exc' for an exception
     for (const k of ['away', 'exc']) for (const [a, z] of awayRuns(o.away.map((f, i) => f && (f === 'exc') === (k === 'exc') && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3, k === 'exc'));
-    // exception days: a light band behind them and the word above the first chart, so "these don't count" reads at a glance
-    for (const [a, z] of awayRuns(o.away.map(f => f === 'exc'))) {
-      svg.append(sv('rect', {class: 'excband', x: padL + band * a, y: padT, width: band * (z - a + 1), height: ph, style: 'fill:var(--exc);fill-opacity:.08'}));
-      if (o.phaseLabel !== false) { const t = sv('text', {x: padL + band * a + 2, y: padT > 7 ? padT - 1 : padT + 9, class: 'plab halo', style: 'fill:var(--exc)'}); t.textContent = 'Exception'; svg.append(t); }
-    } }
+  }
   for (const s of o.series) {
     const col = s.color;
     if (s.type === 'bar') {
@@ -4072,7 +4068,7 @@ function phaseTag(d) { const k = phaseKey(d); return k === 'recomp' || !phaseSin
 function tipDay(d, t, extra = '') {
   let tag = ''; extra = phaseTag(d) + extra;
   if (d === today()) tag = ' <span class="t">· in progress</span>';
-  else if (awayOn(d)) tag = ' <span class="t">· ' + awayWord(d) + ', ' + esc(awayLabel(d)) + '</span>';
+  else if (awayOn(d)) tag = ' <span class="t">· ' + awayWord(d) + ', ' + esc(awayLabel(d)) + (isExc(d) ? ': not counted' : '') + '</span>';
   else if (t?.void) tag = ' <span class="t">· excluded</span>';
   else if (t?.partial) tag = ' <span class="t">· partial</span>';
   else if (t?.src === 'legacy') tag = ' <span class="t">· ' + esc(t.conf) + '</span>';
@@ -4434,8 +4430,9 @@ function awayLabel(date) { const r = awayOn(date); return r ? (String(r.note || 
    than away, just because away implies a trip"; named 26 Dec: "exception… going against the grain, the trend, and
    that's more what we want"). An exception is an away range with kind 'exception' ('occasion', its first name, still
    reads as one), so it follows the same rules (not judged against target, out of averages and streaks, no reminders,
-   /back ends it) and shows as its own thing: a light dashed outline and tint instead of Away's magenta. Intake shades
-   its days, fades their bars and names it; Consistency tints its cells whether or not anything was logged. */
+   /back ends it) and shows as its own thing: a light dashed outline and tint instead of Away's magenta. In Intake its
+   days are a gap with a dashed bracket (the hover still shows what was logged); Consistency tints its cells whether or
+   not anything was logged. */
 const isExcR = r => r?.kind === 'exception' || r?.kind === 'occasion';
 const isExc = d => isExcR(awayOn(d));
 const awayWord = d => isExc(d) ? 'exception' : 'away';
@@ -4538,7 +4535,7 @@ const WT = {
           ${hit != null && cnt.length ? `<span>Floor hit <b>${Math.round(hit / cnt.length * 100)}%</b></span>` : ''}
           ${stk && stk.both.best ? `<span title="Days in a row with protein at its floor and calories within 10% of target. Best: ${stk.both.best}">Streak <b>${stk.both.cur}</b> day${stk.both.cur === 1 ? '' : 's'}</span>` : ''}
           <span class="dim">${cnt.length} complete day${cnt.length === 1 ? '' : 's'} of ${R}</span></div>
-        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayKind(d) === 'away') ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '') + (dates.some(isExc) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:color-mix(in srgb,var(--exc) 30%,transparent);outline:1.25px dashed var(--exc);outline-offset:-1.25px"></span>exception</span>' : '')}</div><div class="chart" data-c="k"></div>
+        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayKind(d) === 'away') ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '') + (dates.some(isExc) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;height:5px;border:1.25px dashed var(--exc);border-top:0;border-radius:0;box-sizing:border-box"></span>exception</span>' : '')}</div><div class="chart" data-c="k"></div>
         <div class="pl"><span class="sw" style="background:var(--p)"></span>Protein, g</div><div class="chart" data-c="p"></div>`;
       let n, kv, pv, hatch, xl, tip, si = null, weekKeys = null;   // si: weekly bars mark the selected day's week
       if (weekly) {
@@ -4548,20 +4545,22 @@ const WT = {
         hatch = null; xl = i => dShort(weeks[i]); si = weeks.indexOf(monday(S.sel));
         tip = i => { const c = map.get(weeks[i]); return '<b>Week of ' + dShort(weeks[i]) + '</b><br>' + (c.length ? 'avg ' + fmt(kv[i]) + ' kcal · ' + fmt(pv[i]) + ' g P<br><span class="t">' + c.length + ' complete day' + (c.length > 1 ? 's' : '') + '</span>' : '<span class="t">no complete days</span>'); };
       } else {
-        n = R; kv = tots.map(t => t && !t.void ? t.kcal : null); pv = tots.map(t => t && !t.void ? t.p : null);
+        // an exception day is a gap, like an away day with nothing logged (26 Dec 2026, Sam: "I'd rather it just be a gap"):
+        // what was eaten is off-plan on purpose, so it stays out of the chart (and its scale); the hover still shows it
+        var aw = dates.map(awayKind), td0 = today();
+        n = R; kv = tots.map((t, i) => t && !t.void && aw[i] !== 'exc' ? t.kcal : null); pv = tots.map((t, i) => t && !t.void && aw[i] !== 'exc' ? t.p : null);
         // an outline round each bar that hit: calories within 10% (complete days only, so never today), protein at its floor (today too: once reached it can't be undone)
         const hits = dates.map((d, i) => d === today() && tots[i] && !tots[i].void ? {p: tots[i].p >= (targetsOn(d).protein || Infinity) - 0.5, k: false} : dayHit(d, tots[i]));
-        var aw = dates.map(awayKind), td0 = today();
         // hit / missed / away (24 Nov 2026); today is never "missed" while it's still being eaten
-        const st = (h, i, key) => aw[i] ? (tots[i] && tots[i].kcal != null ? aw[i] : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
+        const st = (h, i, key) => aw[i] ? (aw[i] === 'away' && tots[i] && tots[i].kcal != null ? 'away' : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
         var km = hits.map((h, i) => st(h, i, 'k')), pm = hits.map((h, i) => st(h, i, 'p'));
         hatch = dates.map((d, i) => !!tots[i] && (tots[i].partial || d === today()));
         xl = i => dShort(dates[i]); tip = i => tipDay(dates[i], tots[i]);
       }
       // each day (or week) against the target of its own phase: maintenance days keep theirs, the cut steps down (29 Nov 2026)
       const LT = (weekly ? weekKeys : dates).map(d => lineTarget(d)), pD = weekly ? weekKeys : null;
-      chart(b.querySelector('[data-c=k]'), {n, series: [{type: 'bar', vals: kv, color: 'var(--kcal)', hatch, marks: weekly ? null : km, dim: weekly ? null : aw.map(k => k === 'exc')}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.kcal : null) : null, targetLabel: T.ok ? 'target ' + fmt(T.kcal) : '', xlabels: false, tip, label: 'Calories per day', dates: weekly ? null : dates, phaseDates: pD, si});
-      chart(b.querySelector('[data-c=p]'), {n, series: [{type: 'bar', vals: pv, color: 'var(--p)', hatch, marks: weekly ? null : pm, dim: weekly ? null : aw.map(k => k === 'exc')}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.protein : null) : null, targetLabel: T.ok ? 'floor ' + fmt(T.protein) + ' g' : '', xl, tip, label: 'Protein per day', dates: weekly ? null : dates, phaseDates: pD, phaseLabel: false, si});
+      chart(b.querySelector('[data-c=k]'), {n, series: [{type: 'bar', vals: kv, color: 'var(--kcal)', hatch, marks: weekly ? null : km}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.kcal : null) : null, targetLabel: T.ok ? 'target ' + fmt(T.kcal) : '', xlabels: false, tip, label: 'Calories per day', dates: weekly ? null : dates, phaseDates: pD, si});
+      chart(b.querySelector('[data-c=p]'), {n, series: [{type: 'bar', vals: pv, color: 'var(--p)', hatch, marks: weekly ? null : pm}], away: weekly ? null : aw, target: T.ok ? LT.map(t => t.ok ? t.protein : null) : null, targetLabel: T.ok ? 'floor ' + fmt(T.protein) + ' g' : '', xl, tip, label: 'Protein per day', dates: weekly ? null : dates, phaseDates: pD, phaseLabel: false, si});
     }
   },
   weight: {
@@ -6922,7 +6921,7 @@ function openHelp(tab = 'why') {
         <p><b>One day, every widget.</b> Click a day in Consistency, a bar in Intake, a point on the weight chart or a week in the Training log and every widget shows that day: Today (which takes the date as its title), Supplements, the food log, what you weighed, your composition and muscle levels as they stood, and in the Training plan the session you trained with the sets you hit. The day is marked in place on every chart; the charts only slide when the day is older than they can show. <b>↩ Today</b> in any widget, or the date in the top bar, brings everything back. Double-click a day in Consistency for its summary sheet. Only widgets whose content changed give a brief flicker of an outline, so you can see what moved.</p>
         <p><b>Editing the layout.</b> Widgets stay put until you press the pencil at the bottom right (or E). Then drag a widget anywhere to move it and a corner to resize it. <b>Fill screen</b> stretches the whole layout to fill what you can see at the current zoom, so zoom to taste first. <b>Presets</b> saves the canvas, zoom included, under a name (the layout you had when this arrived is saved as Default) and loads it back. <b>Undo</b> (Ctrl/⌘ Z) steps back through everything you changed; Done or Esc finishes.</p>
         <p><b>Targets and streaks.</b> A day is on target when protein reaches its floor and calories land within 10% of the calorie target, each judged against the targets you had that day. Intake outlines each bar that hit in green; the Streaks widget (add it from the widget palette, under Overview) counts days in a row on target, plus protein, food logging, gym weeks and weigh-in weeks. Away days don’t break a streak, today can only add to one, and a day not logged ends it.</p>
-        <p><b>Away and exceptions.</b> Away is a trip (a magenta outline). An exception is a day you choose not to track, against the trend on purpose, like Christmas: Intake shades it, fades its bars and names it, and Consistency tints it with a dashed outline. Both stay out of targets, averages and streaks, and the bot keeps quiet on them. Tell the bot “away until the 28th” or “Christmas Eve and Christmas Day are exceptions”, or send <code>/away</code> or <code>/exception</code>; <code>/back</code> ends either.</p>
+        <p><b>Away and exceptions.</b> Away is a trip (a magenta outline). An exception is a day you choose not to track, against the trend on purpose, like Christmas: Intake leaves it as a gap with a dashed bracket (hover it to see what was logged), and Consistency tints it with a dashed outline. Both stay out of targets, averages and streaks, and the bot keeps quiet on them. Tell the bot “away until the 28th” or “Christmas Eve and Christmas Day are exceptions”, or send <code>/away</code> or <code>/exception</code>; <code>/back</code> ends either.</p>
         <p><b>Steps.</b> The weigh-in Shortcut also sends the last 7 days of steps from Apple Health. The Training log shows the average a day for each week on its right-hand scale; today’s count is “so far” until the next send and isn’t averaged.</p>
         <p><b>The lift demos.</b> The same body as the physique, moving. Each exercise is choreographed joint by joint on a simple skeleton from the start and end of a rep as it’s coached: the shoulder blades move with the arms, elbows and knees bend only the way they do, hands on a machine travel the machine’s arc. Every frame, that skeleton’s angles are copied onto the physique body’s own bones, with its hands and feet placed on the handles, seats and footplates. On every press the forearm points the way the weight travels, so hands, wrists and elbows stay stacked. Where an exercise has variations (squat or leg press, seated row grip width, pullover, pushdown and overhead extension standing or kneeling, the katana extension, cable curls, shrugs, crunches) the widget shows a toggle and remembers your pick. Drag the figure to turn it, scroll or pinch to zoom, double-click to reset, and use the slider at its top right to slow a rep down or speed it up; the working muscles swell and deepen in colour as they shorten. Click an exercise in the Training plan to open it here, and click a day on any chart to see that day everywhere; scrolling over the chart changes its time range. Red is the main mover, orange a strong helper, yellow a helper. The same Pause, Front, Side and Back controls apply.</p>
         <p><b>Muscle development.</b> The same body again, drawn flat from the front and the back like the muscle maps in strength apps, each muscle filled by its strength level. Tap a muscle for its level and the lifts behind it.</p>
