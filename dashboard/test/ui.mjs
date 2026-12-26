@@ -613,15 +613,16 @@ if (process.argv[2] !== 'phone') {
   const rows = await page.evaluate(() => [...document.querySelectorAll('.widget[data-id=plan] .extab tr')].map(r => ({ t: r.innerText, prev: !!r.querySelector('[data-prev]') })));
   check('plan: a lift skipped in today\'s session shows its last sets, not "not logged"', rows.length > 1 && /42 kg × 8/.test(rows[0].t) && rows[1].prev && /33 kg × 11, 10/.test(rows[1].t) && !rows.some(r => /not logged/.test(r.t)), JSON.stringify(rows.slice(0, 3)));
 }
-// 25 Dec 2026: occasions, days not tracked on purpose (Christmas), shown apart from Away
+// 25-26 Dec 2026: exceptions, days not tracked on purpose (Christmas), shown apart from Away and plainly in Intake and Consistency
 { const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
   const a0 = (await mcpNode('get_snapshot', {})).structuredContent.config.away || { ranges: [] };
-  await mcpNode('put_config', { id: 'away', doc: { ranges: [{ from: dd(6), to: dd(5), note: 'Trip' }, { from: dd(3), to: dd(2), note: 'Made-up occasion', kind: 'occasion' }] } });
+  await mcpNode('put_config', { id: 'away', doc: { ranges: [{ from: dd(6), to: dd(5), note: 'Trip' }, { from: dd(3), to: dd(3), note: 'Made-up exception', kind: 'exception' }, { from: dd(2), to: dd(2), note: 'Old name', kind: 'occasion' }] } });
   await page.waitForTimeout(3000);
-  const oc = await page.evaluate(([o1, o2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]');
-    return { occ: [o1, o2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('occ')), tripOcc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('occ'),
-      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', occMark: !!ik?.querySelector('[data-mark=occ], [data-away=occ]') }; }, [dd(3), dd(2), dd(6)]);
-  check('occasion: Consistency outlines both days and counts them apart from away; Intake marks them and names them in its key', oc.occ.every(Boolean) && !oc.tripOcc && /2 occasions/.test(oc.sum) && /\d+ away/.test(oc.sum) && /occasion/.test(oc.leg) && oc.occMark, JSON.stringify(oc));
+  const ex = await page.evaluate(([e1, e2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]'), k = ik?.querySelector('[data-c=k] svg');
+    return { exc: [e1, e2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('exc')), tripExc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('exc'),
+      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', band: k?.querySelectorAll('rect.excband').length || 0,
+      named: [...(k?.querySelectorAll('text.plab') || [])].some(x => x.textContent === 'Exception'), faded: [...(k?.querySelectorAll('path') || [])].some(x => /fill-opacity:\s*\.45/.test(x.getAttribute('style') || '')) }; }, [dd(3), dd(2), dd(6)]);
+  check('exception: Consistency tints both days (the old name too) and counts them apart from away; Intake shades, names and fades them', ex.exc.every(Boolean) && !ex.tripExc && /2 exceptions/.test(ex.sum) && /exception/.test(ex.leg) && ex.band >= 1 && ex.named && ex.faded, JSON.stringify(ex));
   await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
