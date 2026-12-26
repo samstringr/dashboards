@@ -399,7 +399,7 @@ Just tell me things:
 /foods · your presets and saved foods
 /photos · progress photos (front, side, back). When a set is due, just send them: no caption, no /done
 /away · pause reminders (<i>/away 7</i> or <i>/away 2026-12-28</i>); /back to end
-/occasion · today's not tracked, like Christmas (<i>/occasion Birthday</i>); /back to end
+/exception · today isn't tracked, like Christmas (<i>/exception Birthday</i>); /back to end
 /undo · undo the last thing logged (a plan change too)
 /undoplan · undo the last plan change made here`);
   if (c === '/today') return sendDayCard(env, today());
@@ -414,7 +414,7 @@ Just tell me things:
   if (c === '/undoplan') return undoPlanSwap(env, null);
   if (c === '/supps') return sendSupps(env, await loadCtx(env), today());
   if (c === '/back') { const ctx = await loadCtx(env); return (await endAway(env, ctx, today())) || send(env, 'You weren’t marked as away. Carry on.'); }
-  if (c === '/occasion') { const ctx = await loadCtx(env); return setAway(env, ctx, today(), null, rest.join(' ').trim() || null, 'occasion'); }
+  if (c === '/exception' || c === '/occasion') { const ctx = await loadCtx(env); return setAway(env, ctx, today(), null, rest.join(' ').trim() || null, 'exception'); }
   if (c === '/away') {
     const ctx = await loadCtx(env), a = parseAwayArgs(today(), rest);
     if (a) return a.to && a.to < a.from ? send(env, 'That end date is before today.') : setAway(env, ctx, a.from, a.to, null);
