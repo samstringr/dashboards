@@ -104,7 +104,7 @@ export function weeklyFacts(ctx, end) {
     missed = (ctx.plan?.sessions || []).filter(s => !done.has(s.code)).map(s => s.name || s.code);
   const want = ctx.plan?.perWeek ? Math.floor(ctx.plan.perWeek * (7 - away.length) / 7) : null;
   const stepT = +ctx.settings?.stepTarget > 0 ? +ctx.settings.stepTarget : STEP_TARGET, stepD = days.filter(d => d.steps != null && d.stepsAt !== d.date);
-  return { from, end, T, open: open.length, away: away.length, awayFrom: away[0], awayTo: away[away.length - 1], logged: tots.length,
+  return { from, end, T, open: open.length, away: away.length, occ: away.filter(d => awayOn(ctx, d)?.kind === 'occasion').length, awayFrom: away[0], awayTo: away[away.length - 1], logged: tots.length,
     hit: T.ok ? food.filter(x => { const t = targets(ctx, x.d.date); return t.ok && x.t.p >= t.protein - 0.5; }).length : null, kcal: mean(tots.map(t => t.kcal)), prot: mean(tots.map(t => t.p)),
     gym: gym.length, want, codes: gym.map(w => w.planCode || w.label || 'gym').reverse(), missed,
     cardioMin: other.reduce((a, x) => a + (+x.w.min || 0), 0), cardioEq: other.reduce((a, x) => a + x.I.eq, 0), cardioVig: other.filter(x => x.I.band === 'vigorous').reduce((a, x) => a + (+x.w.min || 0), 0),
@@ -156,7 +156,7 @@ export function weeklyHtml(F) {
     `🏃 <b>${fmt(F.cardioEq)}</b> / ${F.cT} min cardio${F.cardioVig ? ` (vigorous ×2)` : ''}`,
     F.ph ? `🎯 <b>${esc(F.ph.label)}</b> since ${dLong(F.ph.since)} · day ${F.ph.day}` : '',
     F.logged ? `🍽 <b>${fmt(F.kcal)}</b> kcal · <b>${fmt(F.prot)}</b> g protein a day${F.T.ok ? ` (targets ${fmt(F.T.kcal)} / ${F.T.protein})` : ''}` : '🍽 Nothing complete logged',
-    F.away ? `🏝 Away ${F.away === 1 ? dLong(F.awayFrom) : dLong(F.awayFrom) + ' – ' + dLong(F.awayTo)}: not counted` : '',
+    F.away ? `${F.occ === F.away ? `🎉 Occasion${F.away > 1 ? 's' : ''}` : '🏝 Away'} ${F.away === 1 ? dLong(F.awayFrom) : dLong(F.awayFrom) + ' – ' + dLong(F.awayTo)}: not counted` : '',
     F.steps != null ? `👟 <b>${fmt(F.steps)}</b> steps a day (${F.stepHit} of ${F.stepDays} day${F.stepDays === 1 ? '' : 's'} at ${fmt(F.stepT / 1000)}k)` : '',
     F.wNow != null ? `⚖️ <b>${fmt(F.wNow, 2)} kg</b> 7-day avg${F.wPrev != null ? ` (${F.wNow - F.wPrev >= 0 ? '+' : '−'}${fmt(Math.abs(F.wNow - F.wPrev), 2)} kg on the week before)` : ''}` : ''].filter(Boolean);
   return { head: `📊 <b>Your week</b> · ${dLong(F.from)} – ${dLong(F.end)}`, stats: stats.join('\n'), good: good.length ? '✅ <b>Went well</b>\n' + good.map(x => '• ' + x).join('\n') : '', fix: fix.length ? '🛠 <b>To improve</b>\n' + fix.map(x => '• ' + x).join('\n') : '', focus };

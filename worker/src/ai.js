@@ -84,7 +84,7 @@ export const SCHEMA = `{"intent":"food"|"weight"|"workout"|"recipe"|"preset"|"ho
  "preset":{"name":str,"aliases":[str],"replaces":str|null,"servings":num,"items":[${ITEM}],"assumptions":[str]},
  "howmuch":{"date":"YYYY-MM-DD","foods":[{"name":str,"said":str,"libId":str|null,"ref":str|null,"per":{"qty":num,"unit":"g"|"ml"|"serving","kcal":num,"p":num,"c":num,"f":num}|null,"typical":num|null}],"aim":"close"|"protein"|"kcal","have":{"qty":num,"unit":"g"|"ml"|"serving"}|null},
  "supps":{"date":"YYYY-MM-DD","taken":[str]},
- "away":{"from":"YYYY-MM-DD"|null,"to":"YYYY-MM-DD"|null,"note":str|null,"back":bool},
+ "away":{"from":"YYYY-MM-DD"|null,"to":"YYYY-MM-DD"|null,"note":str|null,"back":bool,"kind":"trip"|"occasion"},
  "answer":str}`;
 export function todayBlock(ctx, td) {
   const d = ctx.days.find(x => x.date === td);
@@ -110,7 +110,8 @@ Rules:
 - workout intensity (cardio and sport only): average or steady watts on a bike → watts; treadmill or run speed → speed_mph (km/h ÷ 1.609; a pace like 6:00/km = 10 km/h); incline or gradient → incline_pct; how it felt → effort: "easy", "gentle", "stroll" = light; "steady", "could chat", "zone 2" = moderate; "hard", "out of breath", "only a few words", "intervals", "sprints", "zone 4" or "zone 5" = vigorous. Only what he says: never invent a number or an effort.
 - workout: golf of any kind (driving range, range session, hitting balls, putting or chipping practice, a round) → kind "golf", label "Golf: driving range" for range practice, "Golf: round" for a round, "Golf" otherwise; minutes from the message (2 hours = 120); what he practised (irons, driver, putting) goes in the note.
 - supps: whenever Sam says he took supplements, add "supps" with the SUPPLEMENT ids he named: "all supplements taken", "took all my supps", "took my vitamins", "had everything" = all of them; "creatine taken", "took my magnesium" = just that one; "all except magnesium" = the rest. Include it alongside the main intent if the message also logs food etc. A message only about supplements has intent "supps"; "what have I taken?" is intent "supps" with taken [].
-- away: going on holiday or away ("away until the 28th", "on holiday for a week" = to is today+6) → from/to dates, note like "Holiday". "I'm back" → back true.
+- away: going on holiday or away ("away until the 28th", "on holiday for a week" = to is today+6) → kind "trip", from/to dates, note like "Holiday". "I'm back" → back true.
+  A special occasion Sam won't track ("it's Christmas, not tracking today", "my birthday tomorrow, day off tracking", "Christmas Eve and Christmas Day are occasions") → intent away, kind "occasion", from/to the day(s) named (one day: to = from), note the occasion ("Christmas", "Birthday").
 - day: asking to see a day ("summary of today", "what did I eat yesterday", "show me Wednesday", "how did Monday go") → date. A question about how much is left or what to eat is howmuch or answer, not day.
 - remove: taking something already logged back out ("remove the chocolate from Wednesday", "delete the golf", "I didn't actually have the second coffee", "scrap yesterday's burger") → date of the day it was logged on and what = his words for it ("chocolate", "golf"). "I want to remove some things from yesterday" → what null. If a PENDING PROPOSAL is shown and he means an item in it, that is a correction of the proposal, not remove.
 - Messages are typed fast or come from voice notes: expect typos and odd spellings ("boineless" = boneless, "hines" = Heinz, "thge" = the) and spoken numbers.

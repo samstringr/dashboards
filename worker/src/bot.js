@@ -191,7 +191,7 @@ export async function handleParsed(env, ctx, r, pending) {
     if (r.away.back) return (await endAway(env, ctx, td)) || send(env, 'You weren’t marked as away. Carry on.');
     const from = /^\d{4}-\d{2}-\d{2}$/.test(r.away.from || '') ? r.away.from : td, to = /^\d{4}-\d{2}-\d{2}$/.test(r.away.to || '') ? r.away.to : null;
     if (to && to < from) return send(env, 'That end date is before the start. Try again.');
-    return setAway(env, ctx, from, to, r.away.note);
+    return setAway(env, ctx, from, to, r.away.note, r.away.kind);
   }
   if (r.intent === 'food' && r.food?.items?.length) {
     const date = validDate(r.food.date, td), items = normaliseItems(ctx, r.food.items);
@@ -399,6 +399,7 @@ Just tell me things:
 /foods · your presets and saved foods
 /photos · progress photos (front, side, back). When a set is due, just send them: no caption, no /done
 /away · pause reminders (<i>/away 7</i> or <i>/away 2026-12-28</i>); /back to end
+/occasion · today's not tracked, like Christmas (<i>/occasion Birthday</i>); /back to end
 /undo · undo the last thing logged (a plan change too)
 /undoplan · undo the last plan change made here`);
   if (c === '/today') return sendDayCard(env, today());
@@ -413,6 +414,7 @@ Just tell me things:
   if (c === '/undoplan') return undoPlanSwap(env, null);
   if (c === '/supps') return sendSupps(env, await loadCtx(env), today());
   if (c === '/back') { const ctx = await loadCtx(env); return (await endAway(env, ctx, today())) || send(env, 'You weren’t marked as away. Carry on.'); }
+  if (c === '/occasion') { const ctx = await loadCtx(env); return setAway(env, ctx, today(), null, rest.join(' ').trim() || null, 'occasion'); }
   if (c === '/away') {
     const ctx = await loadCtx(env), a = parseAwayArgs(today(), rest);
     if (a) return a.to && a.to < a.from ? send(env, 'That end date is before today.') : setAway(env, ctx, a.from, a.to, null);

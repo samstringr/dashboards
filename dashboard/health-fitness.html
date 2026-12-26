@@ -18,6 +18,7 @@ body{margin:0}[hidden]{display:none!important}
   --accent:#e07b45; --accent-dim:#3a2318;
   --good:#7fb069; --good-dim:#1c2a19; --bad:#e2585a; --bad-dim:#2e1719; --warn:#d9a441; --warn-dim:#2c2314;
   --plan:#9b85cf; --plan-dim:#201b30;
+  --occ:#d9d4cc;    /* occasions (25 Dec 2026): days deliberately not tracked; a light dashed outline, clear of every series colour */
   --away:#c239b3;   /* away days: Microsoft Teams' out-of-office magenta (24 Nov 2026, Sam: "pink fits with the Teams standard") */
   --p:#d96a33; --c:#9a98a3; --f:#9a98a3; --kcal:#9a98a3; --wt:#3987e5; --bf:#3987e5;
   --cat-food:#d96a33; --cat-body:#3987e5; --cat-train:#199e70; --cat-misc:#8d8d97; --food-dim:#5b3220;
@@ -410,6 +411,7 @@ select.inp{padding-right:6px}
 .cal i s.ph.sl{width:2px;left:-2.5px}.cal i s.ph.st{height:2px;top:-2.5px}
 /* away with nothing logged keeps the empty day's grey and adds the magenta outline (24 Nov 2026, Sam: "keep the grey background") */
 .cal i.away{outline:1.25px solid var(--away);outline-offset:-1.25px}
+.cal i.occ{outline:1.25px dashed var(--occ);outline-offset:-1.25px}
 .cal i.sel{outline:1.5px solid var(--accent);outline-offset:-1.5px}
 .cal i:not(.future):hover{filter:brightness(1.35)}
 .pick{max-width:62%;height:26px;background:none;border:1px solid transparent;border-radius:6px;font-weight:600;font-size:12.5px;padding:0 4px;color:var(--ink);text-overflow:ellipsis}
@@ -3871,7 +3873,8 @@ function chart(host, o) {
   const phD = o.phases === false ? null : (o.phaseDates || o.dates), phX = i => padL + band * i;
   if (phD && phD.length === n) phaseOverlay(svg, phD, phX, band, padT, ph, 'band');
   // away days with no bar to outline: a bracket under the baseline across the run
-  if (o.away) { const bars = o.series.find(x => x.type === 'bar'); for (const [a, z] of awayRuns(o.away.map((f, i) => f && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3)); }
+  if (o.away) { const bars = o.series.find(x => x.type === 'bar');   // o.away: true or 'away' for a trip, 'occ' for an occasion
+    for (const k of ['away', 'occ']) for (const [a, z] of awayRuns(o.away.map((f, i) => f && (f === 'occ') === (k === 'occ') && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3, k === 'occ')); }
   for (const s of o.series) {
     const col = s.color;
     if (s.type === 'bar') {
@@ -3892,7 +3895,7 @@ function chart(host, o) {
         svg.append(sv('path', {d, style: hatched ? `fill:url(#${hid});stroke:${col};stroke-width:1` : `fill:${col}` + (s.dim && s.dim[i] ? ';fill-opacity:.45' : '')}));
         if (s.marks && s.marks[i]) {   // an outline round the whole bar: green hit, red missed, magenta away (15 Nov 2026 green only; 24 Nov all three)
           const o = Math.min(2, Math.max(1, (band - bw) / 4)), X0 = x0 - o, X1 = x1 + o, Y0 = y - o, Yb = y0 + o, q = Math.min(r + o, (X1 - X0) / 2, (Yb - Y0) / 2);
-          svg.append(sv('path', {class: 'hitmark', d: `M${X0},${Yb - q}V${Y0 + q}Q${X0},${Y0} ${X0 + q},${Y0}H${X1 - q}Q${X1},${Y0} ${X1},${Y0 + q}V${Yb - q}Q${X1},${Yb} ${X1 - q},${Yb}H${X0 + q}Q${X0},${Yb} ${X0},${Yb - q}Z`, 'data-mark': s.marks[i] === true ? 'hit' : s.marks[i], style: `fill:none;stroke:${MARK[s.marks[i]] || MARK.hit};stroke-width:1.25;stroke-opacity:.85`}));
+          svg.append(sv('path', {class: 'hitmark', d: `M${X0},${Yb - q}V${Y0 + q}Q${X0},${Y0} ${X0 + q},${Y0}H${X1 - q}Q${X1},${Y0} ${X1},${Y0 + q}V${Yb - q}Q${X1},${Yb} ${X1 - q},${Yb}H${X0 + q}Q${X0},${Yb} ${X0},${Yb - q}Z`, 'data-mark': s.marks[i] === true ? 'hit' : s.marks[i], style: `fill:none;stroke:${MARK[s.marks[i]] || MARK.hit};stroke-width:1.25;stroke-opacity:.85${s.marks[i] === 'occ' ? ';stroke-dasharray:3 2' : ''}`}));
         }
       });
     } else if (s.type === 'line') {
@@ -4064,11 +4067,11 @@ function phaseTag(d) { const k = phaseKey(d); return k === 'recomp' || !phaseSin
 function tipDay(d, t, extra = '') {
   let tag = ''; extra = phaseTag(d) + extra;
   if (d === today()) tag = ' <span class="t">· in progress</span>';
-  else if (awayOn(d)) tag = ' <span class="t">· away, ' + esc(awayLabel(d)) + '</span>';
+  else if (awayOn(d)) tag = ' <span class="t">· ' + awayWord(d) + ', ' + esc(awayLabel(d)) + '</span>';
   else if (t?.void) tag = ' <span class="t">· excluded</span>';
   else if (t?.partial) tag = ' <span class="t">· partial</span>';
   else if (t?.src === 'legacy') tag = ' <span class="t">· ' + esc(t.conf) + '</span>';
-  if (!t || t.kcal == null) return '<b>' + dLong(d) + '</b><br><span class="t">not logged' + (awayOn(d) ? ' · away, ' + esc(awayLabel(d)) : '') + '</span>' + extra;
+  if (!t || t.kcal == null) return '<b>' + dLong(d) + '</b><br><span class="t">not logged' + (awayOn(d) ? ' · ' + awayWord(d) + ', ' + esc(awayLabel(d)) : '') + '</span>' + extra;
   return '<b>' + dLong(d) + '</b>' + tag + '<br>' + fmt(t.kcal) + ' kcal · ' + fmt(t.p) + ' g P<br><span class="t">' + fmt(t.c) + ' C · ' + fmt(t.f) + ' F</span>' + extra;
 }
 
@@ -4337,7 +4340,7 @@ function logReadout(L, d, weekly) {
   const x = stepsOn(d), list = L.byDay.get(d) || [];
   const bits = [d > td ? 'still to come' : x ? fmt(x.n) + ' steps' + (x.partial ? ' so far' : x.n >= stT ? ' ✓' : '') : 'no steps'];
   for (const w of list) bits.push(esc(sessionLine(w)) + (w.kind !== 'gym' ? ` <span class="dim">(${esc(intensityTxt(w))})</span>` : ''));
-  if (awayOn(d)) bits.push(`<span style="color:var(--away)">away, ${esc(awayLabel(d))}</span>`);
+  if (awayOn(d)) bits.push(`<span style="color:var(${isOcc(d) ? '--occ' : '--away'})">${awayWord(d)}, ${esc(awayLabel(d))}</span>`);
   { const k = phaseKey(d); if (k !== 'recomp' && phaseSince(d)) bits.push(`<span style="color:${PHASES[k].tint}">${PHASES[k].label.toLowerCase()}, day ${phaseDay(d)}</span>`); }
   L.rd.innerHTML = `<span>${logWeekName(c, td)}</span> · <b style="color:var(--ink)">${WD[parse(d).getDay()]} ${dShort(d)}</b> ${bits.join(' · ')}`;
 }
@@ -4377,7 +4380,7 @@ function drawLog(host, inst, o) {
     if (daily) steps.forEach((x, j) => { if (x && !x.partial && x.n >= stT) svg.append(sv('circle', {cx: X(j) + slot / 2, cy: YS(x.n), r: 1.8, style: 'fill:var(--ink)'})); });
   }
   // away: Intake's magenta bracket, 3 px under the baseline
-  if (daily) for (const [a, z] of awayRuns(Array.from({length: D}, (_, j) => !!awayOn(addDays(start, j))))) svg.append(awayBracket(X(a) + 1, X(z + 1) - 1, yb + 1.5, 3));
+  if (daily) for (const k of ['away', 'occ']) for (const [a, z] of awayRuns(Array.from({length: D}, (_, j) => awayKind(addDays(start, j)) === k))) svg.append(awayBracket(X(a) + 1, X(z + 1) - 1, yb + 1.5, 3, k === 'occ'));
   const idx = compact ? [] : weeks <= 2 ? [0, weeks - 1] : [0, Math.floor((weeks - 1) / 2), weeks - 1];
   idx.forEach((i, q) => { const t = sv('text', {x: q === 0 ? padL : q === idx.length - 1 ? W - padR : X(7 * i) + wkW / 2, y: H - 3, 'text-anchor': q === 0 ? 'start' : q === idx.length - 1 ? 'end' : 'middle'}); t.textContent = dShort(cols[i].mon); svg.append(t); });
   const hw = sv('rect', {y: padT, height: ph, width: wkW, style: 'fill:var(--ink);fill-opacity:.04', visibility: 'hidden'}), hd = sv('rect', {y: padT, height: ph, width: slot, style: 'fill:var(--ink);fill-opacity:.1', visibility: 'hidden'});
@@ -4421,9 +4424,16 @@ function awayOn(date) { return (S.away?.ranges || []).find(r => r.from <= date &
    magenta (--away, Teams' out-of-office colour) away; a run of away days with nothing to outline gets a magenta
    bracket under the baseline. Same in Intake, the Training log, Consistency and the Today chip. History: a full-height
    dashed box (23 Nov, too heavy), then a faint dotted line (too subtle). */
-function awayLabel(date) { const r = awayOn(date); return r ? (String(r.note || '').split(/[,(]/)[0].trim() || 'Away') : ''; }
-const MARK = {hit: 'var(--good)', miss: 'var(--bad)', away: 'var(--away)'};
-const awayBracket = (xa, xz, y, depth) => sv('path', {d: `M${xa},${y}V${y + depth}H${xz}V${y}`, style: 'fill:none;stroke:var(--away);stroke-width:1.25;stroke-linejoin:round', 'data-away': 1});
+function awayLabel(date) { const r = awayOn(date); return r ? (String(r.note || '').split(/[,(]/)[0].trim() || (r.kind === 'occasion' ? 'Occasion' : 'Away')) : ''; }
+/* OCCASIONS (25 Dec 2026, Sam: "a day like Christmas, I'm not going to track any calories… let's do something new other
+   than away, just because away implies a trip"). An occasion is an away range with kind 'occasion', so it follows the
+   same rules (not judged against target, left out of averages and streaks, no reminders) and the bot's /back ends it,
+   but it shows as its own thing: a light dashed outline instead of Away's magenta, the word "occasion", its own count. */
+const isOcc = d => awayOn(d)?.kind === 'occasion';
+const awayWord = d => isOcc(d) ? 'occasion' : 'away';
+const awayKind = d => awayOn(d) ? (isOcc(d) ? 'occ' : 'away') : false;   // per-day flag for charts: 'away', 'occ' or false
+const MARK = {hit: 'var(--good)', miss: 'var(--bad)', away: 'var(--away)', occ: 'var(--occ)'};
+const awayBracket = (xa, xz, y, depth, occ = false) => sv('path', {d: `M${xa},${y}V${y + depth}H${xz}V${y}`, style: `fill:none;stroke:var(${occ ? '--occ' : '--away'});stroke-width:1.25;stroke-linejoin:round${occ ? ';stroke-dasharray:3 2' : ''}`, 'data-away': occ ? 'occ' : 1});
 function awayRuns(flags) { const out = []; flags.forEach((a, i) => { if (!a) return; const l = out[out.length - 1]; if (l && l[1] === i - 1) l[1] = i; else out.push([i, i]); }); return out; }
 function sessionLine(w) {
   const bits = [w.label || w.kind]; if (w.km) bits.push(fmt(w.km, w.km % 1 ? 1 : 0) + ' km'); if (w.min) bits.push(w.min + ' min');
@@ -4452,7 +4462,7 @@ const WT = {
       const T = targets(S.sel), t0 = dayTotals(S.sel), t = t0 || {kcal: 0, p: 0, c: 0, f: 0}, d = dayDoc(S.sel), isToday = S.sel === today();
       const status = (!d || (!d.items?.length && !d.legacy) ? '<span class="chip">Not logged</span>'
         : t.void ? '<span class="chip bad">Excluded</span>' : t.partial ? '<span class="chip warn">Partial</span>'
-        : isToday ? '<span class="chip acc">In progress</span>' : '<span class="chip good">Complete</span>') + (awayOn(S.sel) ? ` <span class="chip" style="border-color:var(--away);color:var(--away)" title="An away day: shown, not judged or averaged">Away · ${esc(awayLabel(S.sel))}</span>` : '');
+        : isToday ? '<span class="chip acc">In progress</span>' : '<span class="chip good">Complete</span>') + (awayOn(S.sel) ? (isOcc(S.sel) ? ` <span class="chip" style="border:1px dashed var(--occ);color:var(--occ)" title="An occasion: not tracked on purpose, so not judged or averaged">Occasion · ${esc(awayLabel(S.sel))}</span>` : ` <span class="chip" style="border-color:var(--away);color:var(--away)" title="An away day: shown, not judged or averaged">Away · ${esc(awayLabel(S.sel))}</span>`) : '');
       const kcalTot = t.kcal || 0, share = g => kcalTot ? Math.round(g / kcalTot * 100) : 0;
       const meter = (lab, col, v, of, unit, warnOver) => {
         const pc = of ? clamp(v / of, 0, 1.25) : 0;
@@ -4520,7 +4530,7 @@ const WT = {
           ${hit != null && cnt.length ? `<span>Floor hit <b>${Math.round(hit / cnt.length * 100)}%</b></span>` : ''}
           ${stk && stk.both.best ? `<span title="Days in a row with protein at its floor and calories within 10% of target. Best: ${stk.both.best}">Streak <b>${stk.both.cur}</b> day${stk.both.cur === 1 ? '' : 's'}</span>` : ''}
           <span class="dim">${cnt.length} complete day${cnt.length === 1 ? '' : 's'} of ${R}</span></div>
-        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayOn(d)) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '')}</div><div class="chart" data-c="k"></div>
+        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayKind(d) === 'away') ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '') + (dates.some(isOcc) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;outline:1.25px dashed var(--occ);outline-offset:-1.25px"></span>occasion</span>' : '')}</div><div class="chart" data-c="k"></div>
         <div class="pl"><span class="sw" style="background:var(--p)"></span>Protein, g</div><div class="chart" data-c="p"></div>`;
       let n, kv, pv, hatch, xl, tip, si = null, weekKeys = null;   // si: weekly bars mark the selected day's week
       if (weekly) {
@@ -4533,9 +4543,9 @@ const WT = {
         n = R; kv = tots.map(t => t && !t.void ? t.kcal : null); pv = tots.map(t => t && !t.void ? t.p : null);
         // an outline round each bar that hit: calories within 10% (complete days only, so never today), protein at its floor (today too: once reached it can't be undone)
         const hits = dates.map((d, i) => d === today() && tots[i] && !tots[i].void ? {p: tots[i].p >= (targetsOn(d).protein || Infinity) - 0.5, k: false} : dayHit(d, tots[i]));
-        var aw = dates.map(d => !!awayOn(d)), td0 = today();
+        var aw = dates.map(awayKind), td0 = today();
         // hit / missed / away (24 Nov 2026); today is never "missed" while it's still being eaten
-        const st = (h, i, key) => aw[i] ? (tots[i] && tots[i].kcal != null ? 'away' : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
+        const st = (h, i, key) => aw[i] ? (tots[i] && tots[i].kcal != null ? aw[i] : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
         var km = hits.map((h, i) => st(h, i, 'k')), pm = hits.map((h, i) => st(h, i, 'p'));
         hatch = dates.map((d, i) => !!tots[i] && (tots[i].partial || d === today()));
         xl = i => dShort(dates[i]); tip = i => tipDay(dates[i], tots[i]);
@@ -4769,7 +4779,7 @@ const WT = {
     render(b, inst) {
       const R = inst.cfg.range || 182, T = targets(), td = today();
       const gymD = new Set(), cardD = new Set(); for (const w of allWorkouts()) { const g = wGroup(w); if (g !== 'light') (g === 'gym' ? gymD : cardD).add(w.date); }
-      b.innerHTML = '<div class="cal" data-cal></div><div class="row between" style="flex-wrap:wrap;gap:4px 10px"><span class="cap" data-sum>' + (asOf() ? '00 Nov selected ' + backBtn() + ' · ' : '') + '000 of 000 days logged · 000 floor hit · 000 gym · 000 cardio</span><span class="pl"><span class="sw" style="background:var(--cat-food)"></span>floor hit <span class="sw" style="background:var(--food-dim)"></span>logged <span class="sw" style="background:repeating-linear-gradient(45deg,var(--food-dim) 0 2px,transparent 2px 4px)"></span>partial <span class="sw" style="background:var(--cat-train);border-radius:50%"></span>gym <span class="sw" style="background:var(--cardio);border-radius:50%"></span>cardio <span class="sw" style="background:var(--supp);border-radius:50%"></span>supplements <span class="sw" style="background:var(--s3);outline:1.25px solid var(--away);outline-offset:-1.25px"></span>away</span></div>';
+      b.innerHTML = '<div class="cal" data-cal></div><div class="row between" style="flex-wrap:wrap;gap:4px 10px"><span class="cap" data-sum>' + (asOf() ? '00 Nov selected ' + backBtn() + ' · ' : '') + '000 of 000 days logged · 000 floor hit · 000 gym · 000 cardio</span><span class="pl"><span class="sw" style="background:var(--cat-food)"></span>floor hit <span class="sw" style="background:var(--food-dim)"></span>logged <span class="sw" style="background:repeating-linear-gradient(45deg,var(--food-dim) 0 2px,transparent 2px 4px)"></span>partial <span class="sw" style="background:var(--cat-train);border-radius:50%"></span>gym <span class="sw" style="background:var(--cardio);border-radius:50%"></span>cardio <span class="sw" style="background:var(--supp);border-radius:50%"></span>supplements <span class="sw" style="background:var(--s3);outline:1.25px solid var(--away);outline-offset:-1.25px"></span>away <span class="sw" style="background:var(--s3);outline:1.25px dashed var(--occ);outline-offset:-1.25px"></span>occasion</span></div>';
       const cal = b.querySelector('[data-cal]');   // (the summary placeholder above carries the ↩ Today button too: the grid is sized from that row's measured height)
       /* Square cells that use the box (14 Nov 2026). First they stretched to fill it and Sam didn't like the
          squashed look: "keep them as squares… stack them". So the range is cut into 1 to 4 bands of weeks stacked
@@ -4785,7 +4795,7 @@ const WT = {
       const start = addDays(monday(weekEnd(weeks)), -7 * (weeks - 1));   // ends this week unless the selected day is older than the grid
       cal.style.setProperty('--cz', sz + 'px'); cal.style.gap = bandGap + 'px'; cal.classList.toggle('tiny', sz < 10);
       const bandEls = Array.from({length: bands}, () => { const g = document.createElement('div'); g.className = 'cal-band'; cal.append(g); return g; });
-      let logged = 0, hit = 0, sess = 0, card = 0, days = 0, away = 0, suppAll = 0; const SL = suppList(); let frag = null;
+      let logged = 0, hit = 0, sess = 0, card = 0, days = 0, away = 0, occ = 0, suppAll = 0; const SL = suppList(); let frag = null;
       const mon = s => s.slice(0, 7);
       for (let w = 0; w < weeks; w++) {
         frag = bandEls[Math.floor(w / wpb)]; const w0 = w % wpb === 0;
@@ -4807,7 +4817,8 @@ const WT = {
               if (t.partial) c.classList.add('l1');
               else if (dayHit(d, t)?.p) { c.classList.add('l3'); hit++; logged++; }   // against that day's floor (was today's)
               else { c.classList.add('l2'); logged++; }
-            } else if (awayOn(d)) { c.classList.add('away'); away++; }
+            } else if (awayOn(d) && !isOcc(d)) { c.classList.add('away'); away++; }
+            if (isOcc(d)) { c.classList.add('occ'); occ++; }   // an occasion is outlined whether or not anything was logged
             if (gymD.has(d)) { c.classList.add('tr'); sess++; }
             if (cardD.has(d)) { c.classList.add('cd'); card++; }
             const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0;
@@ -4815,7 +4826,7 @@ const WT = {
             if (d === td) c.classList.add('today');
             if (d === S.sel && d !== td) c.classList.add('sel');
           }
-          c.title = dLong(d) + (t && t.kcal != null ? ' · ' + fmt(t.kcal) + ' kcal · ' + fmt(t.p) + ' g P' + (t.partial ? ' (partial)' : '') : awayOn(d) ? ' · away' : ' · not logged') + (gymD.has(d) ? ' · gym' : '') + (cardD.has(d) ? ' · cardio' : '') + (d <= td ? '\nClick to show this day everywhere · double-click for its summary' : '') + (() => { const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0; return sk ? ` · supplements ${sk}/${SL.items.length}` : ''; })();
+          c.title = dLong(d) + (t && t.kcal != null ? ' · ' + fmt(t.kcal) + ' kcal · ' + fmt(t.p) + ' g P' + (t.partial ? ' (partial)' : '') : awayOn(d) ? ' · ' + awayWord(d) : ' · not logged') + (isOcc(d) && t && t.kcal != null ? ' · occasion' : '') + (gymD.has(d) ? ' · gym' : '') + (cardD.has(d) ? ' · cardio' : '') + (d <= td ? '\nClick to show this day everywhere · double-click for its summary' : '') + (() => { const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0; return sk ? ` · supplements ${sk}/${SL.items.length}` : ''; })();
           frag.append(c);
         }
       }
@@ -4823,7 +4834,7 @@ const WT = {
       // it to pop up on the right, I just want to see it in the Today widget")
       cal.onclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) selectDay(c.dataset.d, false, inst.id); };
       cal.ondblclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) openDay(c.dataset.d); };
-      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}` + (() => {
+      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}${occ ? ` · ${occ} occasion${occ === 1 ? '' : 's'}` : ''}` + (() => {
         const end = addDays(start, 7 * weeks - 1), ch = phaseLog().filter((x, i, L) => x.from && x.from > start && x.from <= end && i && (PHASES[L[i - 1].phase] ? L[i - 1].phase : 'recomp') !== (PHASES[x.phase] ? x.phase : 'recomp'));
         return ch.map(x => { const k = PHASES[x.phase] ? x.phase : 'recomp'; return ` · <span style="white-space:nowrap">${phSw(k)}${PHASES[k].label.toLowerCase()} from ${dShort(x.from)}</span>`; }).join('');
       })();
@@ -4978,7 +4989,9 @@ function saveView(fitted = false) {
 }
 const viewIsFit = () => { const f = S.viewFit; return !!f && f.x === S.view.x && f.y === S.view.y && f.z === S.view.z; };
 function viewSuits() {
-  const v = lsGet('hf.view', null); if (!v || !S.layout.length) return false;
+  // no layout yet (it's still loading): nothing to judge or fit to, so leave the view alone and decide when it arrives.
+  // (25 Dec 2026: deciding "no" here made the page fit early and save that fit over a view set by hand.)
+  const v = lsGet('hf.view', null); if (!v) return false; if (!S.layout.length) return true;
   const r = viewport.getBoundingClientRect();
   if (v.fit || !v.vw || !v.vh || Math.abs(v.vw - r.width) > 60 || Math.abs(v.vh - r.height) > 60) return false;
   const x0 = Math.min(...S.layout.map(w => w.x)) * CELL, y0 = Math.min(...S.layout.map(w => w.y)) * CELL;
@@ -6221,7 +6234,7 @@ function openDay(date) {
   openSheet(dLong(date) + ' ' + parse(date).getFullYear(), b => {
     const d = dayDoc(date) || {}, t = dayTotals(date), T = targets(date), aw = awayOn(date), L = suppList(), tk = d.supps || {};
     const ws = d.workouts || [], body = d.body;
-    let h = `<div class="row" style="gap:8px;flex-wrap:wrap">${date === S.sel ? '' : '<button class="btn sm" data-go>Show this day on the dashboard</button>'}${aw ? `<span class="chip plan">Away${aw.note ? ': ' + esc(aw.note) : ''}</span>` : ''}${t?.partial ? '<span class="chip warn">Partial</span>' : ''}</div>`;
+    let h = `<div class="row" style="gap:8px;flex-wrap:wrap">${date === S.sel ? '' : '<button class="btn sm" data-go>Show this day on the dashboard</button>'}${aw ? `<span class="chip plan">${aw.kind === 'occasion' ? 'Occasion' : 'Away'}${aw.note ? ': ' + esc(aw.note) : ''}</span>` : ''}${t?.partial ? '<span class="chip warn">Partial</span>' : ''}</div>`;
     h += '<div class="sec"><h5>Food</h5>';
     if (t && t.kcal != null) {
       h += `<div class="stats"><span><b>${fmt(t.kcal)}</b>${T.ok ? ' / ' + fmt(T.kcal) : ''} kcal</span><span style="color:var(--p)"><b>${fmt(t.p)}</b>${T.ok ? ' / ' + fmt(T.protein) : ''} g P</span><span><b>${fmt(t.c)}</b> C</span><span><b>${fmt(t.f)}</b> F</span></div>`;
@@ -6901,6 +6914,7 @@ function openHelp(tab = 'why') {
         <p><b>One day, every widget.</b> Click a day in Consistency, a bar in Intake, a point on the weight chart or a week in the Training log and every widget shows that day: Today (which takes the date as its title), Supplements, the food log, what you weighed, your composition and muscle levels as they stood, and in the Training plan the session you trained with the sets you hit. The day is marked in place on every chart; the charts only slide when the day is older than they can show. <b>↩ Today</b> in any widget, or the date in the top bar, brings everything back. Double-click a day in Consistency for its summary sheet. Only widgets whose content changed give a brief flicker of an outline, so you can see what moved.</p>
         <p><b>Editing the layout.</b> Widgets stay put until you press the pencil at the bottom right (or E). Then drag a widget anywhere to move it and a corner to resize it. <b>Fill screen</b> stretches the whole layout to fill what you can see at the current zoom, so zoom to taste first. <b>Presets</b> saves the canvas, zoom included, under a name (the layout you had when this arrived is saved as Default) and loads it back. <b>Undo</b> (Ctrl/⌘ Z) steps back through everything you changed; Done or Esc finishes.</p>
         <p><b>Targets and streaks.</b> A day is on target when protein reaches its floor and calories land within 10% of the calorie target, each judged against the targets you had that day. Intake outlines each bar that hit in green; the Streaks widget (add it from the widget palette, under Overview) counts days in a row on target, plus protein, food logging, gym weeks and weigh-in weeks. Away days don’t break a streak, today can only add to one, and a day not logged ends it.</p>
+        <p><b>Away and occasions.</b> Away is a trip (a magenta outline); an occasion is a day you choose not to track, like Christmas (a dashed light outline). Both stay out of targets, averages and streaks, and the bot keeps quiet on them. Tell the bot “away until the 28th” or “Christmas Eve and Christmas Day are occasions”, or send <code>/away</code> or <code>/occasion</code>; <code>/back</code> ends either.</p>
         <p><b>Steps.</b> The weigh-in Shortcut also sends the last 7 days of steps from Apple Health. The Training log shows the average a day for each week on its right-hand scale; today’s count is “so far” until the next send and isn’t averaged.</p>
         <p><b>The lift demos.</b> The same body as the physique, moving. Each exercise is choreographed joint by joint on a simple skeleton from the start and end of a rep as it’s coached: the shoulder blades move with the arms, elbows and knees bend only the way they do, hands on a machine travel the machine’s arc. Every frame, that skeleton’s angles are copied onto the physique body’s own bones, with its hands and feet placed on the handles, seats and footplates. On every press the forearm points the way the weight travels, so hands, wrists and elbows stay stacked. Where an exercise has variations (squat or leg press, seated row grip width, pullover, pushdown and overhead extension standing or kneeling, the katana extension, cable curls, shrugs, crunches) the widget shows a toggle and remembers your pick. Drag the figure to turn it, scroll or pinch to zoom, double-click to reset, and use the slider at its top right to slow a rep down or speed it up; the working muscles swell and deepen in colour as they shorten. Click an exercise in the Training plan to open it here, and click a day on any chart to see that day everywhere; scrolling over the chart changes its time range. Red is the main mover, orange a strong helper, yellow a helper. The same Pause, Front, Side and Back controls apply.</p>
         <p><b>Muscle development.</b> The same body again, drawn flat from the front and the back like the muscle maps in strength apps, each muscle filled by its strength level. Tap a muscle for its level and the lifts behind it.</p>
