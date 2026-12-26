@@ -620,9 +620,10 @@ if (process.argv[2] !== 'phone') {
   await page.waitForTimeout(3000);
   const ex = await page.evaluate(([e1, e2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]'), k = ik?.querySelector('[data-c=k] svg');
     return { exc: [e1, e2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('exc')), tripExc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('exc'),
-      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', band: k?.querySelectorAll('rect.excband').length || 0,
-      named: [...(k?.querySelectorAll('text.plab') || [])].some(x => x.textContent === 'Exception'), faded: [...(k?.querySelectorAll('path') || [])].some(x => /fill-opacity:\s*\.45/.test(x.getAttribute('style') || '')) }; }, [dd(3), dd(2), dd(6)]);
-  check('exception: Consistency tints both days (the old name too) and counts them apart from away; Intake shades, names and fades them', ex.exc.every(Boolean) && !ex.tripExc && /2 exceptions/.test(ex.sum) && /exception/.test(ex.leg) && ex.band >= 1 && ex.named && ex.faded, JSON.stringify(ex));
+      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', bracket: k?.querySelectorAll('path[data-away=exc]').length || 0,
+      band: k?.querySelectorAll('rect.excband').length || 0, named: [...(k?.querySelectorAll('text.plab') || [])].some(x => x.textContent === 'Exception') }; }, [dd(3), dd(2), dd(6)]);
+  // Intake: a gap with a dashed bracket, like away (26 Dec: no shading, no word, no faded bars)
+  check('exception: Consistency tints both days (the old name too) and counts them apart from away; Intake leaves a gap with a dashed bracket', ex.exc.every(Boolean) && !ex.tripExc && /2 exceptions/.test(ex.sum) && /exception/.test(ex.leg) && ex.bracket >= 1 && !ex.band && !ex.named, JSON.stringify(ex));
   await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
