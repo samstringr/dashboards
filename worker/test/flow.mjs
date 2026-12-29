@@ -96,7 +96,7 @@ await tgSend({ text: '/workout' });
 m = await lastMsg();
 check('/workout: the session rest one-liner, without its why', /\n⏱ Rest 3′ on the presses and rows, 2′ on the rest\.\n/.test(m.text) && !/Made-up why/.test(m.text), m.text.split('\n').slice(0, 2).join(' | '));
 check('/workout sends next session with copy block', /<pre>WORKOUT U/.test(m.text), m.text.split('\n')[0]);
-check('/workout: numbered lifts with a target each, and a template of names and colons only', /<b>1\. /.test(m.text) && /🎯 <code>/.test(m.text) && /Tap the grey box/.test(m.text) && /<pre>WORKOUT U\n[^<]+: \n/.test(m.text) && !/<pre>[^<]*\(/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
+check('/workout (format B, 29 Dec 2026): one line per lift with a target, details folded, a template of names and colons only', /\n1\. [^\n]+ — <(b|i)>/.test(m.text) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m.text) && /Copy, fill, send back/.test(m.text) && /<pre>WORKOUT U\n[^<]+: \n/.test(m.text) && !/<pre>[^<]*\(/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
 // 24 Nov 2026: rest per lift on every row (3′ when the range starts at 6 or fewer, else 2′, unless the plan says)
 check('/workout: rest on every lift', s_rows(m.text).length > 0 && s_rows(m.text).every(r => / · rest [23]′<\/i>/.test(r) || /rest 3′<\/code>/.test(r)), s_rows(m.text).slice(0, 2).join(' | '));
 await reset();
@@ -126,7 +126,7 @@ await reset(); await tgSend({ text: 'driving range for 2 hours, irons' }); m = a
   check('golf: saved as kind golf with its minutes and note', w && w.label === 'Golf: driving range' && w.min === 120 && w.note === 'Irons', JSON.stringify(w)); }
 await tool('put_config', { id: 'settings', doc: seed.config.settings });
 await reset(); await tgSend({ text: '/review' }); m = await lastMsg();
-check('/review: the week with went well, to improve and a focus', /Your week/.test(m.text) && /🏋️ <b>\d+<\/b> gym/.test(m.text) && /🎯 <b>Next week:<\/b>/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
+check('/review: the week with went well, to improve and a focus', /Your week/.test(m.text) && /🏋️ \d+ gym · 🏃 \d+\/\d+ min/.test(m.text) && /🎯 <b>Next week:<\/b>/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
 await reset();
 await tgSend({ text: 'ran 5k in 28 min' });
 check('run saved', /Easy run/.test((await lastMsg()).text));
@@ -466,7 +466,7 @@ check('backup skips when unchanged', bk2.skipped === true);
   const cyc = ((await tool('get_day', { date: TD })).day.workouts || []).find(w => w.kind === 'cycle' && w.watts);
   check('cardio: watts from the message are saved on the session', cyc && cyc.watts === 110 && cyc.min === 45, JSON.stringify(cyc));
   const r = await tool('coach_review', {}), snap = await tool('get_snapshot', {}), msgs = snap.config.coach?.msgs || [];
-  check('coach_review: writes the week, keeps it in config.coach, not sent to Telegram', /Your week/.test(r.html) && /🏃 <b>\d+<\/b> \/ 150 min cardio/.test(r.html) && msgs.length >= 1 && msgs[msgs.length - 1].end === TD && !(await calls()).some(c => c.api === 'tg' && c.method === 'sendMessage' && /Your week/.test(c.body.text)), JSON.stringify({ n: msgs.length, end: msgs[msgs.length - 1]?.end }));
+  check('coach_review: writes the week, keeps it in config.coach, not sent to Telegram', /Your week/.test(r.html) && /🏃 \d+\/150 min/.test(r.html) && msgs.length >= 1 && msgs[msgs.length - 1].end === TD && !(await calls()).some(c => c.api === 'tg' && c.method === 'sendMessage' && /Your week/.test(c.body.text)), JSON.stringify({ n: msgs.length, end: msgs[msgs.length - 1]?.end }));
   await tool('coach_review', {});
   const viaPut = await tool('put_config', { id: 'coach', doc: { ask: true } }), after = (await tool('get_snapshot', {})).config.coach;
   check('put_config coach {ask}: writes the review the same way and never stores {ask}', /Your week/.test(viaPut.html || '') && Array.isArray(after?.msgs) && after.msgs.length >= 1 && !after.ask, JSON.stringify({ n: after?.msgs?.length, ask: after?.ask }));

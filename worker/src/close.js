@@ -94,11 +94,19 @@ export function macroClosers(ctx, L, n = 2, at = today()) {
   return { p: L.p > 10 ? best(1, 8) : [], c: L.c != null && L.c > 20 ? best(2, 15) : [] };
 }
 const g0 = v => fmt(Math.max(0, v));
-export function macroCloseHtml(T, t, M) {
-  const L = macroLeft(T, t), one = x => `${esc(x.name)} <i>(${fmt(x.m[0])} kcal · ${fmt(x.m[1], 1)} P · ${fmt(x.m[2])} C · ${fmt(x.m[3], 1)} F)</i>`;
-  let s = `<b>${g0(L.k)} kcal</b> · ${g0(L.p)} g protein${L.c != null ? ` · ${g0(L.c)} g carbs` : ''}${L.f != null ? ` · ${L.f > 0 ? fmt(L.f) + ' g fat' : 'no fat'}` : ''} left`;
-  if (M.p.length) s += `\n🍗 Protein: ${M.p.map(one).join(' or ')}`;
-  if (M.c.length) s += `\n🍚 Carbs: ${M.c.map(one).join(' or ')}`;
+/* FORMAT B, "clean list" (29 Dec 2026: Sam picked it from four mock-ups for workouts, food replies and the weekly
+   review). One line per idea, the number that matters in bold, everything else folded into a quote that opens with
+   a tap (<blockquote expandable>), so a message fits one phone screen. Here: what's left, then the best protein and
+   the best carb, each one line; the second choices folded under More options. */
+const cleanName = n => String(n || '').replace(/\s*\(.*?\)/g, '').replace(/^(a|an)\s+/i, '').trim().replace(/^./, c => c.toUpperCase());
+export function closeBlockHtml(ctx, T, t) {
+  const L = macroLeft(T, t), M = macroClosers(ctx, L);
+  let s = `<b>Close the day</b> · ${g0(L.k)} kcal${L.f == null ? '' : L.f > 0 ? `, ${fmt(L.f)} g fat` : ', no fat'} left`;
+  const line = (e, x, i, u) => `\n${e} ${esc(cleanName(x.name))} · <b>+${fmt(x.m[i])} g ${u}</b> · ${fmt(x.m[0])} kcal`;
+  if (M.p[0]) s += line('🍗', M.p[0], 1, 'P');
+  if (M.c[0]) s += line('🍚', M.c[0], 2, 'C');
+  const more = [...M.p.slice(1).map(x => [x, 1, 'P']), ...M.c.slice(1).map(x => [x, 2, 'C'])];
+  if (more.length) s += `\n<blockquote expandable><b>More options</b>${more.map(([x, i, u]) => `\n${esc(cleanName(x.name))} · +${fmt(x.m[i])} g ${u} · ${fmt(x.m[0])} kcal`).join('')}</blockquote>`;
   return s;
 }
 

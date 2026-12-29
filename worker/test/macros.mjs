@@ -31,20 +31,20 @@ for (const n of [6, 4, 2]) await tool('log_weight', { date: dd(n), weight_kg: 80
 await tool('put_day', { date: td, doc: { date: td, items: [] } }).catch(() => {});
 await reset(); await tgSend({ text: 'fat guide test' }); let m = (await msgs()).join('\n---\n');
 if (process.env.SHOW) console.log(m + '\n=====');
-check('food reply shows carbs and fat against their guides', /Carbs <b>60<\/b> \/ ~\d+ g · Fat <b>65<\/b> \/ 60–70 g/.test(m), m.slice(-500));
-check('fat guide reached: says so and lists what closes the day', /Fat guide reached/.test(m) && /To close the day/.test(m) && /🍗 Protein/.test(m), m.slice(-500));
+check('food reply (format B): the item on one line, the day, carbs and fat against their guides', /✅ <b>Made-up fry-up, 1×<\/b> · 900 kcal · 50 g P/.test(m) && /<b>Today<\/b> 900 \/ [\d,]+ kcal · 50 \/ \d+ g P/.test(m) && /Carbs 60 \/ ~\d+ g · Fat <b>65<\/b> \/ 60–70 g/.test(m), m.slice(-500));
+check('fat guide reached: Close the day, with what is left', /<b>Close the day<\/b> · [\d,]+ kcal, 5 g fat left/.test(m), m.slice(-500));
 check('the closers skip fatty foods (fat tag) and anything past the fat guide', !/cheddar|peanuts/i.test(m) && /rice|yoghurt|banana/i.test(m), m.slice(-400));
-check('one line per open macro: protein leads with the yoghurt, carbs with the rice or banana', /🍗 Protein: [^\n]*yoghurt/i.test(m) && /🍚 Carbs: [^\n]*(rice|banana)/i.test(m), m.slice(-400));
+check('one line per open macro: protein leads with the yoghurt, carbs with the banana; the second choices folded', /🍗 [^\n]*yoghurt · <b>\+15 g P<\/b>/i.test(m) && /🍚 Banana · <b>\+27 g C<\/b>/.test(m) && /<blockquote expandable><b>More options<\/b>\n[^<]*rice/i.test(m), m.slice(-400));
 // the 21:00 nudge closes the day on the macros still open
 await reset(); await fetch(W + '/__test/hourly?t=' + td + 'T21:05:00Z'); m = (await msgs()).join('\n---\n');
 if (process.env.SHOW) console.log(m + '\n=====');
-check('21:00: Closing today, with carbs and fat against their guides and the options', /Closing today/.test(m) && /~\d+ g carbs/.test(m) && /60–70 g fat/.test(m) && /🍚 Carbs/.test(m), m.slice(0, 500));
+check('21:00 (format B): Closing today, the day against the guides, then Close the day', /🍽 <b>Closing today<\/b>\n<b>Today<\/b>/.test(m) && /Carbs 60 \/ ~\d+ g · Fat <b>65<\/b> \/ 60–70 g/.test(m) && /<b>Close the day<\/b>/.test(m) && /🍚 Banana/.test(m), m.slice(0, 500));
 // the day card (/today) shows carbs and fat against the guides once, not a second plain line as well
 await reset(); await tgSend({ text: 'summary of today test' }); m = (await msgs()).join('\n---\n');
-check('day card: one carbs-and-fat line, against the guides', (m.match(/Carbs /g) || []).length === 1 && /\(guides\)/.test(m), m.slice(0, 400));
+check('day card: one carbs-and-fat line, against the guides, and Close the day once', (m.match(/Carbs /g) || []).length === 1 && /60–70 g/.test(m) && (m.match(/Close the day/g) || []).length === 1, m.slice(0, 500));
 // without a fat guide nothing changes: no guide line, the protein tip as before
 await tool('put_config', { id: 'settings', doc: { height: 180, dob: '1991-06-01', sex: 'm', protPerKg: 2, phase: 'cut', mult: 1.5, adjust: 0 } });
 await reset(); await tgSend({ text: 'fat guide test' }); m = (await msgs()).join('\n---\n');
-check('no fatGuide in settings: no guide line, no fat note', !/guides\)/.test(m) && !/Fat guide/.test(m) && /Left: /.test(m), m.slice(-300));
+check('no fatGuide in settings: no guide line, no Close the day; what is left instead', !/60–70/.test(m) && !/Close the day/.test(m) && /<b>Left<\/b> [\d,]+ kcal · \d+ g P/.test(m), m.slice(-300));
 await tool('put_config', { id: 'settings', doc: keep.settings || {} }); await tool('put_config', { id: 'library', doc: keep.library || { items: [] } });
 console.log(results.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
