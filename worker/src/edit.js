@@ -25,11 +25,15 @@ const find = (list, k) => (list || []).findIndex((x, i) => key(x, i) === k);
 const sessLine = w => (w.label || w.kind || 'Session') + (+w.min ? ` · ${fmt(w.min)} min` : '') + (w.ex?.length ? ` · ${w.ex.length} lift${w.ex.length === 1 ? '' : 's'}` : '');
 const short = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
+/* Carbs and fat on the day card (29 Dec 2026): against their guides when settings has them, once. Today's card also
+   carries the bot's remaining line, which already has the guides, so the card's own line steps aside for it. */
+const carbFat = (t, T, left) => !T.fat ? `\nCarbs ${fmt(t.c)} g · Fat ${fmt(t.f)} g` : left.includes('(guides)') ? ''
+  : `\nCarbs <b>${fmt(t.c)}</b> / ~${T.carbs} g · Fat <b>${fmt(t.f)}</b> / ${T.fat[0]}–${T.fat[1]} g <i>(guides)</i>`;
 export function dayCardHtml(ctx, d, date, note, left = '') {
   const t = dayTotals(d), T = targets(ctx, date), items = d?.items || [], ws = d?.workouts || [];
   let h = `📅 <b>${dLong(date)}</b>${date === today() ? ' · today' : ''}`;
   if (note) h += `\n${note}`;
-  if (t && t.kcal != null && T.ok) h += `\nProtein <b>${fmt(t.p)}</b> / ${T.protein} g <code>${bar(t.p, T.protein)}</code>\nCalories <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} <code>${bar(t.kcal, T.kcal)}</code>\nCarbs ${fmt(t.c)} g · Fat ${fmt(t.f)} g` + left;
+  if (t && t.kcal != null && T.ok) h += `\nProtein <b>${fmt(t.p)}</b> / ${T.protein} g <code>${bar(t.p, T.protein)}</code>\nCalories <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} <code>${bar(t.kcal, T.kcal)}</code>` + carbFat(t, T, left) + left;
   else if (t && t.kcal != null) h += `\n<b>${fmt(t.kcal)}</b> kcal · <b>${fmt(t.p)}</b> g protein`;
   else if (T.ok) h += `\nTargets: ${fmt(T.kcal)} kcal · ${T.protein} g protein`;
   h += items.length ? '\n\n<b>Food</b>\n' + items.map(i => `• ${esc(i.n)} <i>${esc(qtyTxt(i))}</i>${i.est ? '*' : ''} — ${fmt(i.kcal)} kcal · ${fmt(i.p, 1)} P`).join('\n') : '\n\nNo food logged.';
