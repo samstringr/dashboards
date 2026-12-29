@@ -3626,6 +3626,27 @@ function weighins() {
   for (const [date, d] of S.days) if (d.body && (d.body.w || d.body.bf || d.body.smm || d.body.waist)) out.push({date, ...d.body});
   return out.sort((a, b) => a.date < b.date ? -1 : 1);
 }
+/* MEASURED MAINTENANCE (29 Dec 2026, Sam: "current calories and maintenance calories… based on all the data that I've
+   been feeding into the dashboard… whatever's most scientifically backed"). Energy balance from his own numbers, the way
+   adaptive trackers work: over the last 28 days, the average intake on complete counted days, corrected by how fast
+   weight moved: maintenance = intake − (kg a week × 7,700 ÷ 7). 7,700 kcal is the usual figure for a kilo of body fat.
+   The weight rate is the Theil–Sen slope (the median of the slope between every pair of weigh-ins), so one heavy day
+   can't swing it. Weigh-ins on away or exception days, and for 3 days after an exception, are left out: that's food and
+   water, not tissue. Needs 10 complete days and 6 weigh-ins over 2 weeks; until then it says what's missing. The weekly
+   coach uses the same method. A formula (BMR × activity) is shown beside it: for one person it's often 10-15% out,
+   while this one settles on his own figure as the weeks go by. */
+function maintenance(end = addDays(today(), -1)) {
+  const from = addDays(end, -27), food = [];
+  for (let d = from; d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) food.push(t.kcal); }
+  const afterExc = d => [1, 2, 3].some(k => isExc(addDays(d, -k)));
+  const wl = weighins().filter(x => x.w && x.date >= from && x.date <= end && !awayOn(x.date) && !afterExc(x.date));
+  const out = {ok: false, food: food.length, wl: wl.length, from, end};
+  if (food.length < 10 || wl.length < 6 || diffDays(wl[0].date, wl[wl.length - 1].date) < 14) return out;
+  const sl = []; for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dd = diffDays(wl[i].date, wl[j].date); if (dd) sl.push((wl[j].w - wl[i].w) / dd); }
+  sl.sort((a, b) => a - b); const slope = sl.length % 2 ? sl[(sl.length - 1) / 2] : (sl[sl.length / 2 - 1] + sl[sl.length / 2]) / 2;
+  const intake = mean(food), perWk = slope * 7;
+  return {...out, ok: true, intake, perWk, maint: Math.round((intake - perWk * 7700 / 7) / 10) * 10};
+}
 function rollAvg(list, date, key, span = 7) {
   const v = list.filter(x => x[key] != null && x.date <= date && diffDays(x.date, date) < span).map(x => +x[key]);
   return mean(v);
@@ -4952,6 +4973,24 @@ const WT = {
         ${T.ok ? `<div class="cap" data-fit="4">Protein ${fmt(T.protein)} g+ and ${fmt(Math.round(T.kcal * (1 - KCAL_BAND) / 10) * 10)}–${fmt(Math.round(T.kcal * (1 + KCAL_BAND) / 10) * 10)} kcal</div>` : ''}
         <div class="sk-dots" data-fit="3">${st.recent.map(x => `<i class="sk-${x.j}${x.d === today() ? ' td' : ''}" title="${esc(dLong(x.d))}: ${lab[x.j]}"></i>`).join('')}</div>
         <div class="sk-rows">${rows.map(([l, r, w], i) => `<div class="sk-row" data-fit="${5 + i}"><span class="muted">${l}</span><span><b>${r.cur}</b> ${u(r.cur, w)} <span class="dim">· best ${r.best}</span></span></div>`).join('')}</div></div>`;
+    }
+  },
+  /* Target and maintenance (29 Dec 2026): Sam swapped the Streaks widget for this. Big numbers first; the reasoning lines
+     drop out as it shrinks (data-fit), and at three rows tall it's the two numbers and the gap between them. */
+  energy: {
+    title: 'Calories', cat: 'food', desc: 'Today\'s calorie target beside your maintenance, measured from your own last 28 days (what you ate, corrected by how your weight moved), with the gap between them and what it means a week. The formula\'s estimate is shown for comparison.', def: [12, 4], min: [6, 3],
+    render(b, inst) {
+      const T = targets(), M = maintenance(), tiny = inst.h <= 3 && S.layoutMode !== 'stack', fs = tiny ? 26 : 32;
+      const gap = M.ok && T.ok ? M.maint - T.kcal : null, rate = gap != null ? -gap * 7 / 7700 : null;
+      const tT = T.ok ? `Today's target (${T.ph.label.toLowerCase()}): BMR ${fmt(T.bmr)} × ${T.mult} = ${fmt(T.tdee)}, ${T.ph.off ? signed(T.ph.off, 0) + ' for the phase' : 'no phase offset'}${T.adjust ? ', ' + signed(T.adjust, 0) + ' correction' : ''}` : '';
+      const tM = M.ok ? `Measured over ${dShort(M.from)} – ${dShort(M.end)}: ${fmt(M.intake)} kcal a day on ${M.food} complete days, weight ${signed(M.perWk, 2)} kg a week from ${M.wl} weigh-ins. ${fmt(M.intake)} − (${signed(M.perWk, 2)} × 7,700 ÷ 7) = ${fmt(M.maint)}.` : '';
+      b.innerHTML = `<div class="sk" data-fit-box${tiny ? ' style="justify-content:center"' : ''}>
+        <div class="row between" style="align-items:baseline;gap:12px;flex-wrap:nowrap">
+          <span data-en="t" title="${esc(tT)}"><span class="big" style="font-size:${fs}px">${T.ok ? fmt(T.kcal) : '–'}</span> <span class="muted">target</span></span>
+          <span data-en="m" title="${esc(tM || 'Not enough data yet')}"><span class="big" style="font-size:${fs}px">${M.ok ? fmt(M.maint) : '–'}</span> <span class="muted">maintenance</span></span></div>
+        <div class="cap" data-fit="3">${gap != null ? `${fmt(Math.abs(gap))} kcal ${gap >= 0 ? 'under' : 'over'} maintenance, about <b style="color:var(--ink)">${signed(rate, 2)} kg a week</b>` : `Maintenance needs 10 complete days and 6 weigh-ins over 2 weeks in the last 28 days (${M.food} and ${M.wl} so far)`}</div>
+        ${M.ok ? `<div class="cap" data-fit="4">Last 28 days: ${fmt(M.intake)} kcal a day, weight ${signed(M.perWk, 2)} kg a week (${M.food} days, ${M.wl} weigh-ins)</div>` : ''}
+        ${T.ok ? `<div class="cap" data-fit="5">Formula, for comparison: BMR × ${T.mult} = ${fmt(T.tdee)}</div>` : ''}</div>`;
     }
   },
   note: {

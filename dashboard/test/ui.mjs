@@ -626,6 +626,24 @@ if (process.argv[2] !== 'phone') {
   check('exception: Consistency tints both days (the old name too) and counts them apart from away; Intake leaves a gap with a dashed bracket', ex.exc.every(Boolean) && !ex.tripExc && /2 exceptions/.test(ex.sum) && /exception/.test(ex.leg) && ex.bracket >= 1 && !ex.band && !ex.named, JSON.stringify(ex));
   await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
 }
+// 29 Dec 2026: the Calories widget, today's target beside maintenance measured from the last 28 days. Made-up data:
+// 2,000 kcal a day for the whole 28 days while weight falls 0.5 kg a week -> maintenance 2,000 + 0.5 x 7,700 / 7 = 2,550.
+{ const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
+  for (let n = 1; n <= 28; n++) await mcpNode('put_day', { date: dd(n), doc: { date: dd(n), items: [{ id: 'en' + n, n: 'Made-up meal', kcal: 2000, p: 150, c: 200, f: 60 }], ...(n % 2 ? { body: { w: 80 + (n * 0.5) / 7 } } : {}) } });
+  const L = (await mcpNode('get_snapshot', {})).structuredContent.config.layout;
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 5, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const en = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); return w ? { m: w.querySelector('[data-en=m] .big')?.textContent, t: w.querySelector('[data-en=t] .big')?.textContent, txt: w.innerText } : null; });
+  check('calories widget: target beside maintenance measured from the last 28 days (made-up: 2,550)', en && en.m === '2,550' && /^\d/.test(en.t || '') && /maintenance/.test(en.txt) && /kg a week/.test(en.txt), JSON.stringify(en));
+  await page.locator('.widget[data-id=energy-test]').screenshot({ path: `${OUT}v48-energy-${vp.width}.png` }).catch(() => {});
+  // at 14 x 3 (where Sam's Streaks widget sat) the two numbers still fit side by side
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 3, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const fit = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); if (!w) return null; const b = w.getBoundingClientRect(); const r = [...w.querySelectorAll('[data-en]')].map(e => e.getBoundingClientRect()); return { n: r.length, inside: r.every(x => x.right <= b.right + 1 && x.bottom <= b.bottom + 1 && x.left >= b.left - 1) }; });
+  await page.locator('.widget[data-id=energy-test]').screenshot({ path: `${OUT}v48-energy-small-${vp.width}.png` }).catch(() => {});
+  check('calories widget: at 14 x 3 both numbers fit', fit && fit.n === 2 && fit.inside, JSON.stringify(fit));
+  await mcpNode('put_config', { id: 'layout', doc: L }); await page.waitForTimeout(1500);
+}
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();
 console.log(out.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
