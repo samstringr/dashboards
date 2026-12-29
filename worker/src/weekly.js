@@ -76,6 +76,30 @@ function creatineDays(ctx, end) {
 }
 
 /* ---------- the seven days ending on `end` ---------- */
+/* BLOCK CHECK (29 Dec 2026, Sam: "when it should be nearing that time for a true mesocycle change, it'd be nice to know
+   and have it explained by the coach"). A mesocycle is a planned block (the plan's length in sessions, the last
+   microcycle a deload), so where the block stands is counted, not guessed. A plateau doesn't end a block; it decides what
+   the next one changes. A lift has stalled when it has been done 4+ times in the block and none of its last 3 sessions
+   beat its best (estimated 1RM, Epley, +0.5%); 2 sessions without a new best is one to watch. From 8 sessions before
+   the deload (about two weeks) the review says what the next block keeps and what it changes. */
+export function blockFacts(ctx, end) {
+  const P = ctx.plan; if (!P?.sessions?.length || !P.length) return null;
+  const codes = P.sessions.map(s => s.code), n = codes.length;
+  const done = allWorkouts(ctx.days).filter(w => w.planCode && codes.includes(w.planCode) && (!P.start || w.date >= P.start) && w.date <= end);
+  const count = done.length, len = +P.length, dl0 = len - n + 1, next = count + 1;
+  const best = sets => Math.max(0, ...(sets || []).map(e1).filter(v => v != null));
+  const lifts = [...new Set(P.sessions.flatMap(s => s.ex.map(e => e.n)))].map(name => {
+    const k = normName(name), h = done.slice().reverse().map(w => (w.ex || []).find(e => normName(e.n) === k)).filter(Boolean).map(e => best(e.sets)).filter(v => v > 0);
+    let top = 0, since = 0; for (const v of h) { if (v > top * 1.005) { top = v; since = 0; } else since++; }
+    return { n: name, times: h.length, since };
+  });
+  const from = addDays(end, -27), gym = allWorkouts(ctx.days).filter(w => w.kind === 'gym' && w.date >= from && w.date <= end).length;
+  const pace = gym / 4, toDeload = Math.max(0, dl0 - next), inDeload = next >= dl0 && count < len;
+  return { name: String(P.name || 'Plan').split(' — ')[0], count, len, dl0, next, toDeload, inDeload, ended: count >= len, pace,
+    eta: pace > 0 && toDeload > 0 ? addDays(end, Math.round(toDeload / pace * 7)) : null,
+    stalled: lifts.filter(l => l.times >= 4 && l.since >= 3).map(l => l.n), watch: lifts.filter(l => l.times >= 3 && l.since === 2).map(l => l.n),
+    rising: lifts.filter(l => l.times >= 2 && l.since <= 1).length, tracked: lifts.filter(l => l.times >= 2).length };
+}
 export function weeklyFacts(ctx, end) {
   const from = addDays(end, -6), prevFrom = addDays(from, -7), T = targets(ctx, end), td = today();
   const inWk = d => d >= from && d <= end, days = ctx.days.filter(d => inWk(d.date));
@@ -111,7 +135,7 @@ export function weeklyFacts(ctx, end) {
     cardioN: other.length, cT: +ctx.plan?.cardioMin > 0 ? +ctx.plan.cardioMin : CARDIO_TARGET, lightN: light.length, lightMin: light.reduce((a, x) => a + (+x.w.min || 0), 0),
     steps: mean(stepD.map(d => +d.steps)), stepDays: stepD.length, stepHit: stepD.filter(d => +d.steps >= stepT).length, stepT,
     wNow, wPrev: wNow != null ? wPrev : null, weighed: wl.filter(x => inWk(x.date)).length, ups, downs, loadDue, lifts: seen.size, prevFrom,
-    eb: energyBalance(ctx, end), creatine: creatineDays(ctx, end), ph: (() => { const E = engineAt(ctx.settings, end);
+    eb: energyBalance(ctx, end), creatine: creatineDays(ctx, end), block: blockFacts(ctx, end), ph: (() => { const E = engineAt(ctx.settings, end);
       return E.phase !== 'recomp' && E.since && E.since <= end ? { key: E.phase, label: PHASES[E.phase].label, since: E.since, day: diffDays(E.since, end) + 1, lifts: phaseLifts(ctx, E.since, end) } : null; })() };
 }
 // what the energy balance means, in a sentence (null when there isn't enough to say)
@@ -138,6 +162,14 @@ export function weeklyHtml(F) {
   if (PL && PL.deep.length >= 2) fix.push(`${PL.deep.length} lifts down two sessions running on the ${F.ph.label.toLowerCase()} (${PL.deep.slice(0, 3).map(x => esc(x.n)).join(', ')}): the deficit is costing strength. Add 150 kcal a day and keep the loads`);
   else if (nPL) (PL.down.length > PL.up.length ? fix : good).push(`Lifts on the ${F.ph.label.toLowerCase()}, each against its last session before ${dLong(F.ph.since)}: ${PL.up.length} up, ${PL.held.length} held, ${PL.down.length} down${PL.down.length ? ` (${PL.down.slice(0, 3).map(x => esc(x.n)).join(', ')})` : ''}`);
   if (F.loadDue.length) good.push(`Ready for more load next time: ${F.loadDue.slice(0, 4).map(esc).join(', ')}`);
+  const B = F.block;
+  if (B && B.tracked) {
+    if (B.stalled.length) fix.push(`No new best in 3 sessions: ${B.stalled.slice(0, 4).map(esc).join(', ')}. In the next block, swap ${B.stalled.length === 1 ? 'it' : 'them'} for a variation or change the rep range`);
+    else good.push(`${B.rising} of ${B.tracked} lifts set a best in their last 2 sessions${B.watch.length ? `; watch ${B.watch.slice(0, 3).map(esc).join(', ')} (2 sessions without one)` : ': no plateau'}`);
+    if (B.toDeload <= 8 || B.inDeload || B.ended) (B.ended ? fix : good).push(B.ended ? `${esc(B.name)} is done: start the next mesocycle. Keep the lifts still rising${B.stalled.length ? `; change ${B.stalled.slice(0, 3).map(esc).join(', ')}` : ''}`
+      : B.inDeload ? `Deload now (sessions ${B.dl0}–${B.len}): same exercises, about half the sets, 3 reps in reserve. The next mesocycle starts after it`
+      : `Deload in ${B.toDeload} session${B.toDeload === 1 ? '' : 's'}${B.eta ? ` (about ${dLong(B.eta)})` : ''}, then the next mesocycle: it keeps what is still rising${B.stalled.length || B.watch.length ? ` and changes ${[...B.stalled, ...B.watch].slice(0, 3).map(esc).join(', ')} if ${B.stalled.length + B.watch.length === 1 ? 'it hasn’t' : 'they haven’t'} moved by then` : ''}`);
+  }
   if (F.open && F.logged >= F.open - 1) good.push(`Food logged on ${F.logged} of ${F.open} days`); else if (F.open) fix.push(`Food logged on ${F.logged} of ${F.open} days: the targets are only as good as the log`);
   if (F.hit != null && F.logged) (F.hit >= Math.max(1, F.logged - 1) ? good : fix).push(`Protein floor (${F.T.protein} g) hit on ${F.hit} of ${F.logged} logged days`);
   if (short <= 0) good.push(`Cardio ${fmt(F.cardioEq)} of ${F.cT} min${F.cardioVig ? ` (${fmt(F.cardioVig)} vigorous, counted twice)` : ''}`);
@@ -155,6 +187,7 @@ export function weeklyHtml(F) {
   const stats = [`🏋️ <b>${F.gym}</b> gym${F.codes.length ? ' (' + F.codes.map(esc).join(', ') + ')' : ''}${F.cardioN ? ` · ${F.cardioN} cardio or sport${F.cardioMin ? ', ' + fmt(F.cardioMin) + ' min' : ''}` : ''}${F.lightN ? ` · ${F.lightN} light cardio${F.lightMin ? ', ' + fmt(F.lightMin) + ' min (not counted)' : ''}` : ''}`,
     `🏃 <b>${fmt(F.cardioEq)}</b> / ${F.cT} min cardio${F.cardioVig ? ` (vigorous ×2)` : ''}`,
     F.ph ? `🎯 <b>${esc(F.ph.label)}</b> since ${dLong(F.ph.since)} · day ${F.ph.day}` : '',
+    F.block ? `🧱 <b>${esc(F.block.name)}</b>: session ${F.block.count} of ${F.block.len}${F.block.ended ? ' · block done' : F.block.inDeload ? ' · deload now' : ` · deload in ${F.block.toDeload}`}` : '',
     F.logged ? `🍽 <b>${fmt(F.kcal)}</b> kcal · <b>${fmt(F.prot)}</b> g protein a day${F.T.ok ? ` (targets ${fmt(F.T.kcal)} / ${F.T.protein})` : ''}` : '🍽 Nothing complete logged',
     F.away ? `${F.occ === F.away ? `⏸ Exception${F.away > 1 ? 's' : ''}` : '🏝 Away'} ${F.away === 1 ? dLong(F.awayFrom) : dLong(F.awayFrom) + ' – ' + dLong(F.awayTo)}: not counted` : '',
     F.steps != null ? `👟 <b>${fmt(F.steps)}</b> steps a day (${F.stepHit} of ${F.stepDays} day${F.stepDays === 1 ? '' : 's'} at ${fmt(F.stepT / 1000)}k)` : '',
@@ -163,7 +196,7 @@ export function weeklyHtml(F) {
 }
 // the coach's note and the focus sit at the bottom in a quote block, as in the session review
 export const joinWeekly = (H, note) => [H.head, H.stats, H.good, H.fix, `<blockquote>🧭 <b>Coach</b>${note ? '\n' + esc(note) : ''}\n🎯 <b>Next week:</b> ${H.focus}</blockquote>`].filter(Boolean).join('\n\n');
-const WEEKLY_SYSTEM = `You are Sam's coach writing the retrospective at the bottom of his weekly review; the numbers are listed above it, so don't repeat them line by line. British English, plain text only (no markdown, lists or emoji), four to six sentences. Open with a one-line verdict on the week. Then say what the numbers MEAN, picking the one or two that matter most: for example weight steady on the target calories means maintenance is confirmed and he is executing the recomp correctly; lifts going up means progressive overload is working; missed sessions mean those muscles got less than the plan needs. Then what to do next week and why, and end with one short line of encouragement, like a good coach: direct, warm, never gushing. Use ONLY the facts given: never state a number, load or target that is not in them, and never contradict them. Sam's aim is muscle growth with strength rising, at about 12% body fat. When the facts say he's on a cut, the aim for now is to get leaner while keeping every lift: strength held or rising is the win, and lifts falling means eat a little more, never lift lighter.`;
+const WEEKLY_SYSTEM = `You are Sam's coach writing the retrospective at the bottom of his weekly review; the numbers are listed above it, so don't repeat them line by line. British English, plain text only (no markdown, lists or emoji), four to six sentences. Open with a one-line verdict on the week. Then say what the numbers MEAN, picking the one or two that matter most: for example weight steady on the target calories means maintenance is confirmed and he is executing the recomp correctly; lifts going up means progressive overload is working; missed sessions mean those muscles got less than the plan needs. Then what to do next week and why, and end with one short line of encouragement, like a good coach: direct, warm, never gushing. Use ONLY the facts given: never state a number, load or target that is not in them, and never contradict them. Sam's aim is muscle growth with strength rising, at about 12% body fat. When the facts say he's on a cut, the aim for now is to get leaner while keeping every lift: strength held or rising is the win, and lifts falling means eat a little more, never lift lighter. When the facts mention the deload, the next mesocycle or lifts without a new best, explain in a sentence or two what that means: a mesocycle is a planned block that ends in a deload so fatigue drops and fitness shows; a plateau doesn't end the block, it decides what the next one changes (lifts still rising stay, stalled ones get a variation or a new rep range).`;
 export async function weeklyReview(env, ctx, end, { store = true } = {}) {
   const F = weeklyFacts(ctx, end), H = weeklyHtml(F);
   const note = await coachNote(env, 'weekly review', [H.stats, H.good, H.fix, 'Focus: ' + H.focus].join('\n').replace(/<[^>]+>/g, ''), WEEKLY_SYSTEM, 25000);

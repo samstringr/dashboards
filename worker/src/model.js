@@ -123,7 +123,11 @@ export function planState(ctx) {
   const P = ctx.plan; if (!P || !P.sessions?.length) return null;
   const codes = P.sessions.map(s => s.code);
   const done = allWorkouts(ctx.days).filter(w => w.planCode && codes.includes(w.planCode) && (!P.start || w.date >= P.start));
-  const idx = done[0] ? (codes.indexOf(done[0].planCode) + 1) % codes.length : 0;
+  /* restartAt (29 Dec 2026, Mesocycle 05 v2): the plan's days were put in a new order, and in it the day after the last
+     one trained isn't the one Sam means to do next. From that date the rotation starts again at the first day; sessions
+     before it still count towards the block (and its deload), they just don't pick the next day. */
+  const since = P.restartAt ? done.filter(w => w.date >= P.restartAt) : done;
+  const idx = since[0] ? (codes.indexOf(since[0].planCode) + 1) % codes.length : 0;
   const nextNo = done.length + 1;
   const deload = !!P.deloadEvery && ((nextNo - 1) % P.deloadEvery) >= P.deloadEvery - codes.length;
   return { next: P.sessions[idx], idx, count: done.length, nextNo, deload };
