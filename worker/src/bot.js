@@ -6,7 +6,7 @@ import { dayTotals, weighins, rollAvg, targets, lastPerf, setsText, planState, a
 import { parseMessage } from './ai.js';
 import { photoRoute, rememberImages, isProgressNote, moveRemembered, photoSessionOpen, openPhotoSession, closePhotoSession, savePhotoFromTelegram, undoBatch } from './photos.js';
 import { normaliseItems, allKnown, presetEntry, savePreset, foodsHtml, howMuch, howMuchHtml } from './food.js';
-import { closeDay, closeHtml, singleExtras } from './close.js';
+import { closeDay, closeHtml, singleExtras, macroLeft, macroClosers, macroCloseHtml } from './close.js';
 import { sendSupps, tickSupps, onSuppCallback, suppList, setAway, endAway, welcomeBack, parseAwayArgs, transcribe } from './extras.js';
 import { onEditCallback, sendDayCard, removeByWords, putBack } from './edit.js';
 
@@ -161,7 +161,15 @@ export async function remainingLine(env, ctx, date) {
   if (!T.ok || !t) return '';
   const pl = T.protein - t.p, kl = T.kcal - t.kcal;
   let s = `\n\n${date === today() ? 'Today' : dLong(date)}: <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} kcal · <b>${fmt(t.p)}</b> / ${T.protein} g protein`;
-  if (date === today()) s += pl > 0 ? `\nLeft: ${fmt(pl)} g protein in ${fmt(Math.max(0, kl))} kcal${proteinTip(ctx, pl, kl)}` : `\n✅ Protein floor hit${kl < 0 ? ` · ${fmt(-kl)} kcal over` : ` · ${fmt(kl)} kcal left`}`;
+  if (T.fat) s += `\nCarbs <b>${fmt(t.c)}</b> / ~${T.carbs} g · Fat <b>${fmt(t.f)}</b> / ${T.fat[0]}–${T.fat[1]} g <i>(guides)</i>`;
+  if (date !== today()) return s;
+  /* 29 Dec 2026 (Sam): once fat reaches its guide, say so and suggest what closes the day on the macros still open,
+     in place of the protein-only tip; below the guide the reply is as before. */
+  if (T.fat && t.f >= T.fat[0] && kl >= 100) {
+    const L = macroLeft(T, t);
+    return s + `\n🧈 <b>Fat guide ${t.f > T.fat[1] ? 'passed' : 'reached'}</b> (${fmt(t.f)} g). To close the day: ${macroCloseHtml(T, t, macroClosers(ctx, L))}`;
+  }
+  s += pl > 0 ? `\nLeft: ${fmt(pl)} g protein in ${fmt(Math.max(0, kl))} kcal${proteinTip(ctx, pl, kl)}` : `\n✅ Protein floor hit${kl < 0 ? ` · ${fmt(-kl)} kcal over` : ` · ${fmt(kl)} kcal left`}`;
   return s;
 }
 export function proteinTip(ctx, pl, kl) {

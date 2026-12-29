@@ -644,6 +644,30 @@ if (process.argv[2] !== 'phone') {
   check('calories widget: at 14 x 3 both numbers fit', fit && fit.n === 2 && fit.inside, JSON.stringify(fit));
   await mcpNode('put_config', { id: 'layout', doc: L }); await page.waitForTimeout(1500);
 }
+// 29 Dec 2026: fat and carb guides on Today, what closes the day once fat reaches its guide, and the Standards widget.
+// Made-up guide (fat 50-60 g) and a made-up fatty meal today.
+{ const snap0 = (await mcpNode('get_snapshot', {})).structuredContent.config, st0 = snap0.settings, L = snap0.layout;
+  const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+  const day0 = (await mcpNode('get_snapshot', {})).structuredContent.days.find(d => d.date === td);
+  await mcpNode('put_config', { id: 'settings', doc: { ...st0, fatGuide: [50, 60] } });
+  await mcpNode('put_day', { date: td, doc: { date: td, items: [{ id: 'g1', n: 'Made-up fry-up', kcal: 800, p: 40, c: 50, f: 58 }] } });
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'std-test', type: 'standards', x: 80, y: 0, w: 16, h: 12, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const g = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=today]'); return w ? { guides: !!w.querySelector('[data-guides]'), txt: (w.querySelector('[data-guides]')?.innerText || '').replace(/\s+/g, ' '), close: (w.querySelector('[data-close]')?.innerText || '').replace(/\s+/g, ' ') } : null; });
+  check('today: carbs and fat shown against their guides', g && g.guides && /Carbs guide 50 \/ ~\d+ g/.test(g.txt) && /Fat guide 58 \/ 50–60 g/.test(g.txt), JSON.stringify(g));
+  check('today: fat guide reached, so what closes the day, per macro, nothing fat-tagged', g && /Fat guide reached\. To close the day:/.test(g.close) && /protein from|carbs from/.test(g.close), JSON.stringify(g && g.close));
+  const sd = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=std-test]'); return w ? { rows: [...w.querySelectorAll('[data-std]')].map(r => r.dataset.std + ':' + r.innerText.replace(/\s+/g, ' ')), err: /hit an error/.test(w.innerText) } : null; });
+  check('standards: training and food rows, fat and carbs included', sd && !sd.err && ['sessions', 'freq', 'vol', 'big', 'effort', 'deficit', 'protein', 'fat', 'carbs'].every(k => sd.rows.some(r => r.startsWith(k + ':'))), JSON.stringify(sd).slice(0, 600));
+  await page.click('.widget[data-id=std-test] [data-std=freq]'); await page.waitForTimeout(600);
+  const sh = await page.evaluate(() => { const s = document.querySelector('#sheet'); return s ? { txt: s.innerText.slice(0, 2000), rows: s.querySelectorAll('.vtab tbody tr').length } : null; });
+  await page.screenshot({ path: `${OUT}v49-standards-sheet-${vp.width}.png` });
+  check('standards: a row opens the reasons, with the per-muscle table', sh && /Standard:/.test(sh.txt) && /times a week = days in the rotation/.test(sh.txt) && sh.rows === 16, JSON.stringify(sh).slice(0, 300));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  await page.locator('.widget[data-id=std-test]').screenshot({ path: `${OUT}v49-standards-${vp.width}.png` }).catch(() => {});
+  await page.locator('.widget[data-id=today]').screenshot({ path: `${OUT}v49-today-guides-${vp.width}.png` }).catch(() => {});
+  await mcpNode('put_config', { id: 'settings', doc: st0 }); await mcpNode('put_config', { id: 'layout', doc: L });
+  await mcpNode('put_day', { date: td, doc: day0 || { date: td, items: [] } }); await page.waitForTimeout(1500);
+}
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();
 console.log(out.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');

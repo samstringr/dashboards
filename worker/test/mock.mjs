@@ -47,6 +47,8 @@ const claudeReply = (body) => {
     if (/remove the quince test/i.test(first)) out = { intent: 'remove', remove: { date: td, what: 'quince' } };
     else if (/remove the banana test/i.test(first)) out = { intent: 'remove', remove: { date: td, what: 'banana' } };
     else if (/summary of today test/i.test(first)) out = { intent: 'day', day: { date: td } };
+    // 29 Dec 2026: one made-up fatty meal, so the fat guide is reached on the first log
+    else if (/fat guide test/i.test(first)) out = { intent: 'food', food: { date: td, items: [{ name: 'Made-up fry-up', qty: 1, unit: 'serving', libId: 'fry', ref: null, estimated: false, research: false }] } };
     else if (/cycling test/i.test(first)) out = { intent: 'workout', workout: { date: td, kind: 'cycle', label: 'Cycling', minutes: 45, watts: 110, speed_mph: null, incline_pct: null, effort: null, exercises: [], note: 'Average 110 W', usual: false } };
   }
   if (out) return { content: [{ type: 'text', text: JSON.stringify(out) }], stop_reason: 'end_turn' };
