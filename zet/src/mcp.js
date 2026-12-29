@@ -1,0 +1,31 @@
+/* Zet · mcp.js: how the Zettel page and Claude chats reach Zet's store, through a custom connector named "Zet". */
+import { authorized, cut, isDate, json, uid } from './util.js';
+import { getItem, getKV, getPic, listItems, putItem, setKV } from './store.js';
+import { choose, dayText, send, settle } from './telegram.js';
+import { finish, LISTS } from './think.js';
+import { esc } from './util.js';
+const obj = (p, r = []) => ({ type: 'object', properties: p, required: r }), str = { type: 'string' };
+export const TOOLS = [
+  { name: 'list_items', ro: true, description: 'Everything Sam has sent to Zet, newest first. since (ms) returns only what changed after it, including finished and dropped items. Each has list (want, buy, learn, idea, todo, event), state (raw, wait = needs his say, new = to read, kept, done, gone), title, sum, read, links, ask, event.', in: obj({ since: { type: 'number' } }), run: async (env, a) => ({ at: Date.now(), items: await listItems(env, { since: +a.since || 0, ...(+a.since ? {} : { states: ['raw', 'wait', 'new', 'kept'] }) }) }) },
+  { name: 'get_picture', ro: true, description: 'The picture that came with an item, as base64.', in: obj({ id: str }, ['id']), run: async (env, a) => (await getPic(env, a.id)) || { error: 'none' } },
+  { name: 'add_item', description: 'Give Zet something new to take in, as if Sam had sent it on Telegram.', in: obj({ text: str }, ['text']), run: async (env, a) => { const raw = cut(a.text, 6000), it = { id: uid(), at: Date.now(), src: 'zettel', state: 'raw', raw, tries: 0 }, m = raw.match(/https:\/\/[^\s<>"']+/); if (m) it.url = m[0]; await putItem(env, it); const r = await settle(env, it); return { ok: true, items: r.items, reply: r.reply }; } },
+  { name: 'choose', description: 'Answer an item’s question with one of its options. Zet then does it and returns the updated item.', in: obj({ id: str, option: str }, ['id', 'option']), run: async (env, a) => { const it = await getItem(env, a.id); if (!it?.ask) throw new Error('Nothing is waiting there'); const r = await choose(env, it, cut(a.option, 300), true); return { ok: true, items: r.items, reply: r.reply }; } },
+  { name: 'update_item', description: 'Change an item. state: kept (read), done, gone (dropped) or kept to bring it back. Also title, list, due (YYYY-MM-DD or null), project, booked (its event is now in the calendar).', in: obj({ id: str, state: { type: 'string', enum: ['kept', 'done', 'gone'] }, title: str, list: { type: 'string', enum: Object.keys(LISTS) }, due: { type: ['string', 'null'] }, project: { type: ['string', 'null'] }, booked: { type: 'boolean' } }, ['id']), run: async (env, a) => {
+    let it = await getItem(env, a.id); if (!it) throw new Error('No such item'); if (a.title) it.title = cut(a.title, 120); if (LISTS[a.list]) it.list = a.list; if ('due' in a) it.due = isDate(a.due) ? a.due : null; if ('project' in a) it.project = a.project || null; if (a.booked && it.event) it.event.st = 'in';
+    if (a.state === 'done' || a.state === 'gone') it = await finish(env, it, a.state); else { if (a.state === 'kept') { it.state = it.ask && ['done', 'gone'].includes(it.state) ? 'wait' : 'kept'; it.ended = null; if (it.state === 'kept') it.ask = null; } it = await putItem(env, it); } return { ok: true, item: it }; } },
+  { name: 'put_context', description: 'What Zettel currently knows, so Zet can use it on Telegram: about, projects, events, email, wellbeing, brief, plan. Replaces the last one.', in: obj({ doc: { type: 'object' } }, ['doc']), run: async (env, a) => { const s = JSON.stringify(a.doc || {}); if (s.length > 60000) throw new Error('Too long'); await setKV(env, 'context', { ...a.doc, at: Date.now() }); return { ok: true }; } },
+  { name: 'send_message', description: 'Send Sam a short plain-text message from Zet on Telegram.', in: obj({ text: str }, ['text']), run: async (env, a) => ({ ok: !!(await send(env, esc(cut(a.text, 3500)))).ok }) },
+  { name: 'get_today', ro: true, description: 'The same summary /today gives on Telegram.', in: obj({}), run: async env => ({ text: await dayText(env) }) },
+  { name: 'get_errors', ro: true, description: 'Zet’s last 20 failures, newest first.', in: obj({}), run: async env => ({ errors: (await getKV(env, 'errlog')) || [] }) }
+];
+async function one(env, m) {
+  if (!m || m.id == null) return null; const ok = result => ({ jsonrpc: '2.0', id: m.id, result }), err = (code, message) => ({ jsonrpc: '2.0', id: m.id, error: { code, message } });
+  if (m.method === 'initialize') return ok({ protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: { listChanged: false } }, serverInfo: { name: 'zet', version: '1.0.0' }, instructions: 'Zet’s store: everything Sam sends him on Telegram, sorted into a wish list, shopping, library, ideas, to-dos and dates. The Zettel page reads and writes it.' });
+  if (m.method === 'ping') return ok({}); if (m.method === 'tools/list') return ok({ tools: TOOLS.map(t => ({ name: t.name, description: t.description, inputSchema: t.in, annotations: { readOnlyHint: !!t.ro } })) });
+  if (m.method !== 'tools/call') return err(-32601, 'Method not found: ' + m.method); const t = TOOLS.find(x => x.name === m.params?.name); if (!t) return err(-32602, 'Unknown tool: ' + m.params?.name);
+  try { const r = await t.run(env, m.params.arguments || {}); return ok({ content: [{ type: 'text', text: JSON.stringify(r) }], structuredContent: r }); } catch (e) { return ok({ isError: true, content: [{ type: 'text', text: String(e.message || e) }] }); }
+}
+export async function mcp(req, env) {
+  if (!authorized(req, env)) return json({ error: 'unauthorized' }, 401, { 'www-authenticate': 'Bearer' }); if (req.method === 'DELETE') return new Response(null, { status: 204 }); if (req.method !== 'POST') return new Response('Use POST', { status: 405, headers: { allow: 'POST' } });
+  let b; try { b = await req.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); } const out = []; for (const m of Array.isArray(b) ? b : [b]) { const r = await one(env, m); if (r) out.push(r); } return out.length ? json(Array.isArray(b) ? out : out[0]) : new Response(null, { status: 202 });
+}
