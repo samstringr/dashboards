@@ -6,7 +6,7 @@ import { dayTotals, weighins, rollAvg, targets, lastPerf, setsText, planState, a
 import { parseMessage } from './ai.js';
 import { photoRoute, rememberImages, isProgressNote, moveRemembered, photoSessionOpen, openPhotoSession, closePhotoSession, savePhotoFromTelegram, undoBatch } from './photos.js';
 import { normaliseItems, allKnown, presetEntry, savePreset, foodsHtml, howMuch, howMuchHtml } from './food.js';
-import { closeDay, closeHtml, singleExtras, macroLeft, macroClosers, macroCloseHtml } from './close.js';
+import { closeDay, closeHtml, singleExtras, closeBlockHtml } from './close.js';
 import { sendSupps, tickSupps, onSuppCallback, suppList, setAway, endAway, welcomeBack, parseAwayArgs, transcribe } from './extras.js';
 import { onEditCallback, sendDayCard, removeByWords, putBack } from './edit.js';
 
@@ -156,20 +156,32 @@ export function itemsHtml(items) {
   const t = items.reduce((a, i) => [a[0] + i.kcal, a[1] + i.p, a[2] + i.c, a[3] + i.f], [0, 0, 0, 0]);
   return lines.join('\n') + `\n<b>Total ${fmt(t[0])} kcal · ${fmt(t[1], 1)} g protein</b> · ${fmt(t[2])} C · ${fmt(t[3])} F`;
 }
-export async function remainingLine(env, ctx, date) {
+/* FORMAT B, "clean list" (29 Dec 2026, Sam picked it from four mock-ups): the food reply is what was logged on one
+   line, then the day in two lines (calories and protein; carbs and fat against their guides, ⚠️ past the fat guide),
+   then one thing to do: close the day once fat reaches its guide, else what's left with the protein tip. */
+const shortName = n => String(n || '').replace(/\s*\(.*?\)/g, '').trim();
+export function guideLine(t, T) {
+  if (!T.fat) return '';
+  const f = t.f >= T.fat[0] ? `<b>${fmt(t.f)}</b>` : fmt(t.f);
+  return `\nCarbs ${fmt(t.c)} / ~${T.carbs} g · Fat ${f} / ${T.fat[0]}–${T.fat[1]} g${t.f > T.fat[1] ? ' ⚠️' : ''}`;
+}
+export function loggedHtml(items, date) {
+  const when = date === today() ? '' : ` · ${dLong(date)}`, est = items.some(i => i.est) ? '\n<i>* estimated</i>' : '';
+  const one = i => `${esc(shortName(i.n))}, ${esc(qtyTxt(i))}${i.est ? '*' : ''}`;
+  if (items.length === 1) { const i = items[0]; return `✅ <b>${one(i)}</b> · ${fmt(i.kcal)} kcal · ${fmt(i.p)} g P${when}${est}`; }
+  const t = items.reduce((a, i) => [a[0] + i.kcal, a[1] + i.p], [0, 0]);
+  return `✅ <b>Logged ${items.length} items</b> · ${fmt(t[0])} kcal · ${fmt(t[1])} g P${when}\n` + items.map(i => `• ${one(i)} · ${fmt(i.kcal)} kcal · ${fmt(i.p)} g P`).join('\n') + est;
+}
+// head: false leaves out the day's two lines (the day card has its own) and keeps only what's left to do
+export async function remainingLine(env, ctx, date, { head = true } = {}) {
   const d = await getDay(env, date), t = dayTotals(d), T = targets(ctx, date);
   if (!T.ok || !t) return '';
   const pl = T.protein - t.p, kl = T.kcal - t.kcal;
-  let s = `\n\n${date === today() ? 'Today' : dLong(date)}: <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} kcal · <b>${fmt(t.p)}</b> / ${T.protein} g protein`;
-  if (T.fat) s += `\nCarbs <b>${fmt(t.c)}</b> / ~${T.carbs} g · Fat <b>${fmt(t.f)}</b> / ${T.fat[0]}–${T.fat[1]} g <i>(guides)</i>`;
+  let s = head ? `\n\n<b>${date === today() ? 'Today' : dLong(date)}</b> ${fmt(t.kcal)} / ${fmt(T.kcal)} kcal · ${fmt(t.p)} / ${T.protein} g P${guideLine(t, T)}` : '';
   if (date !== today()) return s;
-  /* 29 Dec 2026 (Sam): once fat reaches its guide, say so and suggest what closes the day on the macros still open,
-     in place of the protein-only tip; below the guide the reply is as before. */
-  if (T.fat && t.f >= T.fat[0] && kl >= 100) {
-    const L = macroLeft(T, t);
-    return s + `\n🧈 <b>Fat guide ${t.f > T.fat[1] ? 'passed' : 'reached'}</b> (${fmt(t.f)} g). To close the day: ${macroCloseHtml(T, t, macroClosers(ctx, L))}`;
-  }
-  s += pl > 0 ? `\nLeft: ${fmt(pl)} g protein in ${fmt(Math.max(0, kl))} kcal${proteinTip(ctx, pl, kl)}` : `\n✅ Protein floor hit${kl < 0 ? ` · ${fmt(-kl)} kcal over` : ` · ${fmt(kl)} kcal left`}`;
+  // 29 Dec 2026 (Sam): once fat reaches its guide, what closes the day on the macros still open, in place of the protein tip
+  if (T.fat && t.f >= T.fat[0] && kl >= 100) return s + '\n\n' + closeBlockHtml(ctx, T, t);
+  s += pl > 0 ? `\n<b>Left</b> ${fmt(Math.max(0, kl))} kcal · ${fmt(pl)} g P${proteinTip(ctx, pl, kl)}` : `\n✅ Protein floor hit · ${kl < 0 ? fmt(-kl) + ' kcal over' : fmt(kl) + ' kcal left'}`;
   return s;
 }
 export function proteinTip(ctx, pl, kl) {
@@ -179,7 +191,7 @@ export function proteinTip(ctx, pl, kl) {
   const g = Math.min(Math.ceil(pl / best.m[1] * best.q / 10) * 10, Math.floor(kl / best.m[0] * best.q / 10) * 10, (best.d || 100) * 2.5);
   if (g < 50) return '';
   const m = libMacros(best, g);
-  return `\nProtein first: ${g} g ${esc(best.n.toLowerCase())} = ${fmt(m[1])} g for ${fmt(m[0])} kcal.`;
+  return `\n🍗 Protein first: <b>${g} g ${esc(shortName(best.n).toLowerCase())}</b> · +${fmt(m[1])} g P · ${fmt(m[0])} kcal`;
 }
 export async function handleParsed(env, ctx, r, pending) {
   const td = today();
@@ -207,7 +219,7 @@ export async function handleParsed(env, ctx, r, pending) {
     if (certain && !pending) {
       await mutateDay(env, date, d => { (d.items ||= []).push(...items); });
       const token = uid(); await setKV(env, 'last', { token, kind: 'food', date, ids: items.map(i => i.id) });
-      return send(env, `✅ Logged · ${dLong(date)}\n${itemsHtml(items)}${await remainingLine(env, ctx, date)}`, buttons([[['↩️ Undo', 'undo:' + token]]]));
+      return send(env, `${loggedHtml(items, date)}${await remainingLine(env, ctx, date)}`, buttons([[['↩️ Undo', 'undo:' + token]]]));
     }
     const p = { id: uid(), kind: 'food', date, payload: { date, items: r.food.items }, items, created: Date.now() };
     const ass = (r.food.assumptions || []).filter(Boolean);
@@ -336,8 +348,7 @@ export async function commitPending(env, p, fromButton) {
   if (p.kind === 'food') {
     await mutateDay(env, p.date, d => { (d.items ||= []).push(...p.items); });
     const token = uid(); await setKV(env, 'last', { token, kind: 'food', date: p.date, ids: p.items.map(i => i.id) });
-    const t = p.items.reduce((a, i) => [a[0] + i.kcal, a[1] + i.p], [0, 0]);
-    return send(env, `✅ Logged ${p.items.length} item${p.items.length > 1 ? 's' : ''} · ${fmt(t[0])} kcal · ${fmt(t[1], 1)} g protein${await remainingLine(env, ctx, p.date)}`, buttons([[['↩️ Undo', 'undo:' + token]]]));
+    return send(env, `${loggedHtml(p.items, p.date)}${await remainingLine(env, ctx, p.date)}`, buttons([[['↩️ Undo', 'undo:' + token]]]));
   }
   if (p.kind === 'preset') {
     const entry = p.entry, ctx2 = await loadCtx(env);
@@ -449,13 +460,20 @@ export async function sendWorkout(env, code) {
      scan"). Two parts: a numbered list to read (the sets and reps, today's target by the coach's rule, last time),
      then the template on its own in a grey box, which Telegram copies with one tap: the session code on the
      first line and each lift's name and a colon, nothing to delete before filling it in. */
-  const rows = s.ex.map((e, i) => {
-    const lp = lastPerf(ctx.days, e.n), aim = lp ? reviewExercise(e, { n: e.n, sets: lp.sets }, null).nextShort : null;
-    // rest per lift (24 Nov 2026); when the coach's target already says rest (a later set fell short: 3′), that one stands
-    const rs = /\brest\b/.test(aim || '') ? '' : ` · rest ${restMin(e)}′`;
-    return `<b>${i + 1}. ${esc(e.n)}</b>  <i>${e.sets}×${esc(e.reps)}${rs}</i>\n    🎯 <code>${esc(aim || e.opener || 'new: find a load')}</code>${lp ? `   last ${esc(setsShort(lp.sets))}` : ''}`;
-  });
+  /* FORMAT B, "clean list" (29 Dec 2026, Sam picked it from four mock-ups: "a one pager… easy to understand at a
+     glance"). One line per lift with today's target in bold; sets, rest and last time folded into a quote that opens
+     with a tap; the template in its grey box last, as before (Telegram copies it with one tap). Was: two lines per
+     lift plus a paragraph of instructions, which ran past one screen. */
+  const rows = s.ex.map(e => { const lp = lastPerf(ctx.days, e.n); return { e, lp, aim: lp ? reviewExercise(e, { n: e.n, sets: lp.sets }, null).nextShort : null }; });
+  const aimTxt = a => String(a).replace(/ · rest 3′$/, '').replace(/×/g, ' × ').replace(/^↑ /, '⬆ ').replace(/^↓ /, '⬇ ');
+  const heavy = s.ex.map((e, i) => restMin(e) >= 3 ? i + 1 : 0).filter(Boolean), sets = s.ex.reduce((a, e) => a + (+e.sets || 0), 0);
+  const restTxt = heavy.length && heavy.length < s.ex.length ? `rest 3′ on ${heavy.length === 1 ? 'lift ' + heavy[0] : 'lifts ' + heavy.slice(0, -1).join(', ') + ' and ' + heavy[heavy.length - 1]}, 2′ the rest` : `rest ${restMin(s.ex[0])}′`;
+  const list = rows.map(({ e, aim }, i) => `${i + 1}. ${esc(shortName(e.n))} — ${aim ? `<b>${esc(aimTxt(aim))}</b>` : `<i>${esc(/^calibrate|^$/i.test(e.opener || '') || String(e.opener).length > 22 ? 'find a load' : e.opener)}</i>`}`);
+  const det = rows.map(({ e, lp }, i) => `${i + 1} · ${e.sets}×${esc(String(e.reps).replace('-', '–'))} · ${restMin(e)}′ · ${lp ? 'last ' + esc(setsShort(lp.sets)) : esc(e.opener || 'new')}`);
   const tpl = ['WORKOUT ' + s.code, ...s.ex.map(e => e.n + ': ')].join('\n');
-  await send(env, `🏋️ <b>${esc(s.code)} · ${esc(s.name)}</b> · session ${ps.nextNo}${ctx.plan.length ? '/' + ctx.plan.length : ''}${ps.deload ? ' · <b>deload</b>: 60% load, RPE 6' : ''}${s.rest ? '\n⏱ Rest ' + esc(restLine(s)) : ''}\n\n${rows.join('\n')}\n\n📋 <b>Tap the grey box to copy it.</b> After each colon write that lift's sets, <code>42.5x9, 42.5x8</code>; leave a line empty to skip it. Then send it back.\n<pre>${esc(tpl)}</pre>`);
+  await send(env, `🏋️ <b>${esc(s.code)} · ${esc(s.name)}</b>${ps.deload ? ' · 🔵 <b>deload</b>' : ''}\n<i>Session ${ps.nextNo}${ctx.plan.length ? ' of ' + ctx.plan.length : ''} · ${s.ex.length} lifts · ${sets} sets · ${restTxt}</i>`
+    + (ps.deload ? '\n<b>Deload:</b> 60% load, RPE 6, about half the sets' : '')
+    + `\n\n${list.join('\n')}\n<blockquote expandable><b>Sets, rest and last time</b>\n${det.join('\n')}\nLeave a line empty in the template to skip that lift.</blockquote>`
+    + `\n📋 <b>Copy, fill, send back</b> <i>e.g. 42.5x9, 42.5x8</i>\n<pre>${esc(tpl)}</pre>`);
   return { ok: true, session: s.code + ' · ' + s.name };
 }

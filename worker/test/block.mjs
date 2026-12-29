@@ -32,14 +32,15 @@ for (let i = 0; i < 18; i++) {
 }
 await reset(); await tgSend({ text: '/review' }); let m = (await msgs()).join('\n---\n');
 if (process.env.SHOW) console.log(m);
-check('weekly review: block line with session count and the deload countdown', /🧱 <b>Made-up block 01<\/b>: session 18 of 28 · deload in 6/.test(m), m.slice(0, 600));
+check('weekly review (format B): block line with session count and the deload countdown', /🧱 Session 18 of 28 · deload in 6/.test(m), m.slice(0, 600));
 check('weekly review: the stalled lift named, with what the next block does about it', /No new best in 3 sessions: Made-up curl/.test(m) && /next block/.test(m), m.slice(0, 900));
 check('weekly review: within 8 sessions of the deload it says what the next mesocycle keeps and changes', /Deload in 6 sessions/.test(m) && /then the next mesocycle/.test(m), m.slice(0, 900));
 // the last session logged was B (session 18), so the next would be C; restartAt from today starts again at A
 await reset(); await tgSend({ text: '/workout' }); m = (await msgs()).join('\n');
-check('without restartAt the rotation carries on: C after B', /<b>C · Day C<\/b> · session 19/.test(m), m.slice(0, 200));
+check('without restartAt the rotation carries on: C after B', /<b>C · Day C<\/b>\n<i>Session 19 of 28/.test(m), m.slice(0, 200));
+check('workout (format B): one line per lift with the target in bold, details folded, the template last', /\n1\. Made-up squat — <b>[^<]+<\/b>/.test(m) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m) && /<pre>WORKOUT C\nMade-up squat: <\/pre>/.test(m), m.slice(0, 600));
 await tool('put_config', { id: 'plan', doc: { ...plan, restartAt: td } });
 await reset(); await tgSend({ text: '/workout' }); m = (await msgs()).join('\n');
-check('restartAt today: the rotation starts again at the first day, the count carries on', /<b>A · Day A<\/b> · session 19/.test(m), m.slice(0, 200));
+check('restartAt today: the rotation starts again at the first day, the count carries on', /<b>A · Day A<\/b>\n<i>Session 19 of 28/.test(m), m.slice(0, 200));
 if (plan0) await tool('put_config', { id: 'plan', doc: plan0 });
 console.log(results.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');

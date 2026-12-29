@@ -2,11 +2,11 @@
 import { json, r1, fmt, today, localParts, sha256hex, b64utf8 } from './util.js';
 import { allDays, allConfig, getKV, setKV } from './store.js';
 import { dayTotals, targets, loadCtx } from './model.js';
-import { send, qtyTxt, proteinTip } from './bot.js';
+import { send, qtyTxt, proteinTip, guideLine } from './bot.js';
 import { quietState, quietNote, suppReminder } from './extras.js';
 import { photoDue } from './photos.js';
 import { weeklyReview } from './coach.js';
-import { macroLeft, macroClosers, macroCloseHtml } from './close.js';
+import { closeBlockHtml } from './close.js';
 
 /* ============================================================ cron */
 export async function hourly(env, now) {
@@ -35,7 +35,7 @@ export async function hourly(env, now) {
         if (T.ok && (!t || t.kcal == null)) await once('nudge', () => send(env, '🍽 Nothing logged today. Send me what you ate, even roughly. A partial day is still data.'));
         /* 29 Dec 2026 (Sam: prompt me toward carbs and away from fat in the reminders): with fat and carb guides set and
            150+ kcal left, the evening nudge lists what closes the day on the macros still open. Without guides, as before. */
-        else if (T.ok && T.fat && T.kcal - t.kcal >= 150) await once('nudge', () => send(env, `🍽 <b>Closing today</b>: ${fmt(t.kcal)} / ${fmt(T.kcal)} kcal · ${fmt(t.p)} / ${T.protein} g protein · ${fmt(t.c)} / ~${T.carbs} g carbs · ${fmt(t.f)} / ${T.fat[0]}–${T.fat[1]} g fat.\n${macroCloseHtml(T, t, macroClosers(ctx, macroLeft(T, t)))}`));
+        else if (T.ok && T.fat && T.kcal - t.kcal >= 150) await once('nudge', () => send(env, `🍽 <b>Closing today</b>\n<b>Today</b> ${fmt(t.kcal)} / ${fmt(T.kcal)} kcal · ${fmt(t.p)} / ${T.protein} g P${guideLine(t, T)}\n\n${closeBlockHtml(ctx, T, t)}`));
         else if (T.ok && t.p < T.protein - 15) await once('nudge', () => send(env, `🍗 You’re at <b>${fmt(t.p)} g</b> of ${T.protein} g protein and ${fmt(t.kcal)} of ${fmt(T.kcal)} kcal.${proteinTip(ctx, T.protein - t.p, T.kcal - t.kcal)}`));
         await once('supps-eve', () => suppReminder(env, ctx, td, ['morning', 'lunch', 'any', 'post', 'dinner', 'bed']));
       }

@@ -15,7 +15,7 @@
 import { esc, fmt, r1, clamp, uid, today, addDays, dLong, normName } from './util.js';
 import { getDay, mutateDay, getKV, setKV } from './store.js';
 import { dayTotals, targets, loadCtx } from './model.js';
-import { tg, chatId, send, qtyTxt, remainingLine } from './bot.js';
+import { tg, chatId, send, qtyTxt, remainingLine, guideLine } from './bot.js';
 
 const bar = (v, of) => { const n = clamp(Math.round(v / of * 10), 0, 10); return '▓'.repeat(n) + '░'.repeat(10 - n); };
 const kb = rows => ({ inline_keyboard: rows.filter(r => r.length).map(r => r.map(([text, data]) => ({ text, callback_data: data }))) });
@@ -27,13 +27,12 @@ const short = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, 
 
 /* Carbs and fat on the day card (29 Dec 2026): against their guides when settings has them, once. Today's card also
    carries the bot's remaining line, which already has the guides, so the card's own line steps aside for it. */
-const carbFat = (t, T, left) => !T.fat ? `\nCarbs ${fmt(t.c)} g · Fat ${fmt(t.f)} g` : left.includes('(guides)') ? ''
-  : `\nCarbs <b>${fmt(t.c)}</b> / ~${T.carbs} g · Fat <b>${fmt(t.f)}</b> / ${T.fat[0]}–${T.fat[1]} g <i>(guides)</i>`;
+const carbFat = (t, T) => T.fat ? guideLine(t, T) : `\nCarbs ${fmt(t.c)} g · Fat ${fmt(t.f)} g`;
 export function dayCardHtml(ctx, d, date, note, left = '') {
   const t = dayTotals(d), T = targets(ctx, date), items = d?.items || [], ws = d?.workouts || [];
   let h = `📅 <b>${dLong(date)}</b>${date === today() ? ' · today' : ''}`;
   if (note) h += `\n${note}`;
-  if (t && t.kcal != null && T.ok) h += `\nProtein <b>${fmt(t.p)}</b> / ${T.protein} g <code>${bar(t.p, T.protein)}</code>\nCalories <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} <code>${bar(t.kcal, T.kcal)}</code>` + carbFat(t, T, left) + left;
+  if (t && t.kcal != null && T.ok) h += `\nProtein <b>${fmt(t.p)}</b> / ${T.protein} g <code>${bar(t.p, T.protein)}</code>\nCalories <b>${fmt(t.kcal)}</b> / ${fmt(T.kcal)} <code>${bar(t.kcal, T.kcal)}</code>` + carbFat(t, T) + left;
   else if (t && t.kcal != null) h += `\n<b>${fmt(t.kcal)}</b> kcal · <b>${fmt(t.p)}</b> g protein`;
   else if (T.ok) h += `\nTargets: ${fmt(T.kcal)} kcal · ${T.protein} g protein`;
   h += items.length ? '\n\n<b>Food</b>\n' + items.map(i => `• ${esc(i.n)} <i>${esc(qtyTxt(i))}</i>${i.est ? '*' : ''} — ${fmt(i.kcal)} kcal · ${fmt(i.p, 1)} P`).join('\n') : '\n\nNo food logged.';
@@ -57,7 +56,7 @@ export function dayCardMarkup(d, date, mode, undoToken) {
 }
 // a new card (from /today, "summary of Wednesday" or "remove…")
 // today also gets the bot's usual "Left: X g protein in Y kcal" line and protein tip (what /today showed before)
-const leftLine = async (env, ctx, date) => date === today() ? (await remainingLine(env, ctx, date)).replace(/^\n\n[^\n]*\n?/, '\n') : '';
+const leftLine = async (env, ctx, date) => date === today() ? (await remainingLine(env, ctx, date, { head: false })).replace(/^\n\n/, '\n') : '';
 export async function sendDayCard(env, date, mode = 'view', note = '', undoToken = null) {
   const ctx = await loadCtx(env), d = await getDay(env, date);
   return send(env, dayCardHtml(ctx, d, date, note, await leftLine(env, ctx, date)), { reply_markup: dayCardMarkup(d, date, mode, undoToken) });
