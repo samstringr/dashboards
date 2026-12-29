@@ -141,8 +141,14 @@ check('goal switch rescoring', /1–6 reps/.test(await page.locator('#pe-score')
 await page.evaluate(() => document.querySelector('[data-g=hypertrophy]').click()); await page.waitForTimeout(100);
 await page.evaluate(() => document.querySelector('#sheet-b [data-preset="ct-bb-l-sa"]').click()); await page.waitForTimeout(400);
 const pp = await page.locator('#pe-score').innerText();
-check('4-day preset scores 100% (16 muscles with lower back)', /100%/.test(pp) && /16 of 16 in range/.test(pp) && /5\.6 sessions a week over a 4-session microcycle/.test(pp), (pp.match(/\d+%[^\n]*/) || [''])[0]);
+check('4-day preset scores 100% (16 muscles with lower back)', /100%/.test(pp) && /16 of 16 in range/.test(pp) && /5\.6 sessions a week over 4 days/.test(pp), (pp.match(/\d+%[^\n]*/) || [''])[0]);
 await page.screenshot({ path: `${OUT}v7-preset-${vp.width}.png` });
+// 29 Dec 2026: the v2 preset at 4 sessions a week. Grow muscles under 10 are amber (still growing, slower), not red;
+// red only under the keep floor (4); the caption says why the view exists and what the real pace makes of it.
+await page.evaluate(() => document.querySelector('#sheet-b [data-preset="m05-v2"]').click()); await page.waitForTimeout(400);
+const v2 = await page.evaluate(() => { const s = document.querySelector('#pe-score'); const rows = [...s.querySelectorAll('.vr')].map(r => ({ n: r.querySelector('.vn')?.textContent, p: r.querySelector('.vp')?.textContent, st: (r.querySelector('.vv')?.className || '').replace(/vv|num/g, '').trim() })); return { txt: s.innerText, rows }; });
+check('volume: v2 preset at 4 a week, grow muscles under 10 amber not red, the reason given', /Why it matters/.test(v2.txt) && /4 sessions a week over 4 days/.test(v2.txt) && v2.rows.some(r => r.p === 'Grow' && r.st === 'low') && !v2.rows.some(r => r.p === 'Grow' && r.st === 'under'), JSON.stringify(v2.rows).slice(0, 400));
+await page.evaluate(() => document.querySelector('#sheet-b [data-preset="ct-bb-l-sa"]').click()); await page.waitForTimeout(400);
 const order = () => page.evaluate(() => [...document.querySelectorAll('[data-si="0"] .pe-row [data-ek=n]')].map(i => i.value));
 const before = await order(), g3 = page.locator('[data-si="0"] .pe-row:not(.pe-head)').nth(2).locator('[data-drag]');
 await g3.scrollIntoViewIfNeeded(); const gb = await g3.boundingBox(), r1 = await page.locator('[data-si="0"] .pe-row:not(.pe-head)').nth(0).boundingBox();
