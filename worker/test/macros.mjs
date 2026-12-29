@@ -39,6 +39,9 @@ check('one line per open macro: protein leads with the yoghurt, carbs with the r
 await reset(); await fetch(W + '/__test/hourly?t=' + td + 'T21:05:00Z'); m = (await msgs()).join('\n---\n');
 if (process.env.SHOW) console.log(m + '\n=====');
 check('21:00: Closing today, with carbs and fat against their guides and the options', /Closing today/.test(m) && /~\d+ g carbs/.test(m) && /60–70 g fat/.test(m) && /🍚 Carbs/.test(m), m.slice(0, 500));
+// the day card (/today) shows carbs and fat against the guides once, not a second plain line as well
+await reset(); await tgSend({ text: 'summary of today test' }); m = (await msgs()).join('\n---\n');
+check('day card: one carbs-and-fat line, against the guides', (m.match(/Carbs /g) || []).length === 1 && /\(guides\)/.test(m), m.slice(0, 400));
 // without a fat guide nothing changes: no guide line, the protein tip as before
 await tool('put_config', { id: 'settings', doc: { height: 180, dob: '1991-06-01', sex: 'm', protPerKg: 2, phase: 'cut', mult: 1.5, adjust: 0 } });
 await reset(); await tgSend({ text: 'fat guide test' }); m = (await msgs()).join('\n---\n');
