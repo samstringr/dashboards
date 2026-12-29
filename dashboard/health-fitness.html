@@ -6582,23 +6582,24 @@ const DEFAULT_PRIORITY = {chest: 'grow', lats: 'grow', upper: 'grow', traps: 'ke
    to failure, Schoenfeld 2017), no exercise above 3 sets, abs 3 + 3 + 2 over three sessions, two curls on back day.
    The two rows now do different jobs: the chest-supported row wide with the elbows out (upper back, rear delts,
    traps), the seated cable row close with the elbows tucked (lats). Still 100%: grow 10.5–14 hard sets a week. */
-/* Mesocycle 05 v2 (29 Dec 2026): the live plan, so loading a preset can't quietly put the old order back. Every
+/* Mesocycle 05 v2.1 (29 Dec 2026): the live plan, so loading a preset can't quietly put an older one back. Every
    upper-body muscle on 2 of the 4 days, opposite each other in the rotation; incline DB bench on S&A for the upper chest;
-   4 sessions a week. The first version follows as history. */
+   4 sessions a week. v2.1 (Sam's choice): 6 more sets where they lift the most grow muscles towards 10 a week. The first
+   version follows as history. */
 const PRESETS = [{
-  id: 'm05-v2', label: '4-day v2: Chest & triceps · Back & biceps · Shoulders & arms · Legs',
+  id: 'm05-v2', label: '4-day v2.1: Chest & triceps · Back & biceps · Shoulders & arms · Legs',
   priority: {abs: 'grow', traps: 'grow'},
-  plan: {name: 'Mesocycle 05 · v2 — Chest & triceps · Back & biceps · Shoulders & arms · Legs', goal: 'hypertrophy', perWeek: 4, length: 28, deloadEvery: 28,
-    note: 'Every upper-body muscle on 2 of the 4 days, the two days opposite each other in the rotation; the big chest and back lifts on different days. 4 sessions a week: one rotation, so 2x a week for each upper-body muscle. A mesocycle is 28 sessions: 24 to train, the last 4 a deload (same exercises, about half the sets, 3 reps in reserve).',
+  plan: {name: 'Mesocycle 05 · v2.1 — Chest & triceps · Back & biceps · Shoulders & arms · Legs', goal: 'hypertrophy', perWeek: 4, length: 28, deloadEvery: 28,
+    note: 'Every upper-body muscle on 2 of the 4 days, the two days opposite each other in the rotation; the big chest and back lifts on different days. 4 sessions a week: one rotation, so 2x a week for each upper-body muscle, and most grow muscles at 9.5-11 hard sets a week. A mesocycle is 28 sessions: 24 to train, the last 4 a deload (same exercises, about half the sets, 3 reps in reserve).',
     sessions: [
-      {code: 'C&T', name: 'Chest & triceps', rest: '3′ between sets of the two presses, 2′ on everything else. The laterals and leg raises sit between the chest lifts so your pecs recover while something else works.',
-        ex: [['Incline DB bench', 2, '6-10', 9, 3], ['Cable lateral raise', 3, '8-12', 10, 2], ['Seated machine chest press', 3, '6-10', 10, 3], ['Hanging leg raise', 3, '8-12', 10, 2], ['Pec deck', 3, '8-12', 10, 2], ['Tricep pushdown', 2, '8-12', 10, 2]]},
-      {code: 'B&B', name: 'Back & biceps', rest: '3′ on the pulldown and the chest-supported row, 2′ on everything else. Every pull is followed by something that isn\'t a pull (back extension, shrug, rear delts); the crunch sits between the two curls.',
-        ex: [['Lat pulldown', 3, '6-10', 10, 3], ['Weighted back extension', 2, '8-12', 9, 2], ['Chest-supported row (wide grip)', 3, '6-10', 10, 3], ['DB shrug (chest-supported)', 3, '8-12', 10, 2], ['Reverse pec deck', 3, '8-12', 10, 2], ['Cable curl (facing away)', 2, '8-12', 10, 2], ['Cable crunch', 2, '8-12', 10, 2], ['Cable hammer curl', 2, '8-12', 10, 2]]},
-      {code: 'S&A', name: 'Shoulders & arms', rest: '3′ on the incline DB bench, 2′ on everything else. The incline goes first, while you\'re fresh: it\'s the upper chest\'s second day. The Katana comes two lifts after it so the triceps have recovered.',
-        ex: [['Incline DB bench', 3, '6-10', 9, 3], ['DB shrug (chest-supported)', 3, '8-12', 10, 2], ['Cable lateral raise', 3, '8-12', 10, 2], ['Katana triceps extension', 3, '8-12', 10, 2], ['Cable rear delt fly', 3, '8-12', 10, 2], ['Cable hammer curl', 3, '8-12', 10, 2]]},
+      {code: 'C&T', name: 'Chest & triceps', rest: '3′ between sets of the two presses, 2′ on everything else. The laterals and leg raises sit between the chest lifts so your pecs recover while something else works; the rear delt fly after the pec deck rests the pecs and triceps before the pushdowns.',
+        ex: [['Incline DB bench', 2, '6-10', 9, 3], ['Cable lateral raise', 3, '8-12', 10, 2], ['Seated machine chest press', 3, '6-10', 10, 3], ['Hanging leg raise', 3, '8-12', 10, 2], ['Pec deck', 3, '8-12', 10, 2], ['Cable rear delt fly', 2, '8-12', 10, 2], ['Tricep pushdown', 3, '8-12', 10, 2]]},
+      {code: 'B&B', name: 'Back & biceps', rest: '3′ on the pulldown and the chest-supported row, 2′ on everything else. Every pull is followed by something that isn\'t a pull (back extension, shrug, rear delts); the crunch sits between the curl and the straight-arm pulldown.',
+        ex: [['Lat pulldown', 3, '6-10', 10, 3], ['Weighted back extension', 2, '8-12', 9, 2], ['Chest-supported row (wide grip)', 3, '6-10', 10, 3], ['DB shrug (chest-supported)', 3, '8-12', 10, 2], ['Reverse pec deck', 3, '8-12', 10, 2], ['Cable curl (facing away)', 2, '8-12', 10, 2], ['Cable crunch', 2, '8-12', 10, 2], ['Straight-arm cable pulldown', 2, '8-12', 10, 2]]},
+      {code: 'S&A', name: 'Shoulders & arms', rest: '3′ on the incline DB bench, 2′ on everything else. The incline goes first, while you\'re fresh: it\'s the upper chest\'s second day. The Katana comes two lifts after it so the triceps have recovered; the crunch closes the session.',
+        ex: [['Incline DB bench', 3, '6-10', 9, 3], ['DB shrug (chest-supported)', 3, '8-12', 10, 2], ['Cable lateral raise', 3, '8-12', 10, 2], ['Katana triceps extension', 3, '8-12', 10, 2], ['Cable rear delt fly', 3, '8-12', 10, 2], ['Cable hammer curl', 3, '8-12', 10, 2], ['Cable crunch', 2, '8-12', 10, 2]]},
       {code: 'L', name: 'Legs', rest: '3′ on the squat or leg press and the split squats, 2′ on everything else. The single-arm row (the lats\' second day), hamstrings, delts and lower back sit between the quad lifts.',
-        ex: [['Back squat or leg press', 2, '6-10', 9, 3], ['Seated leg curl', 2, '8-12', 10, 2], ['Single-arm cable row (lat focus)', 3, '8-12', 10, 2], ['Bulgarian split squat', 2, '8-12', 9, 3], ['Cable lateral raise', 2, '8-12', 10, 2], ['Weighted back extension', 2, '6-10', 9, 2], ['Adductor machine', 2, '8-12', 10, 2], ['Seated calf raise', 2, '8-12', 10, 2], ['Hanging leg raise', 3, '8-12', 10, 2]]}
+        ex: [['Back squat or leg press', 2, '6-10', 9, 3], ['Seated leg curl', 2, '8-12', 10, 2], ['Single-arm cable row (lat focus)', 3, '8-12', 10, 2], ['Bulgarian split squat', 2, '8-12', 9, 3], ['Cable lateral raise', 3, '8-12', 10, 2], ['Weighted back extension', 2, '6-10', 9, 2], ['Adductor machine', 2, '8-12', 10, 2], ['Seated calf raise', 2, '8-12', 10, 2], ['Hanging leg raise', 3, '8-12', 10, 2]]}
     ]}
 }, {
   id: 'ct-bb-l-sa', label: '4-day v1 (13 Nov): Chest & triceps · Back & biceps · Legs · Shoulders & arms, then rest',
