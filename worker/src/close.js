@@ -70,6 +70,38 @@ export function pickClosers(list, kl, pl, n = 4) {
   return list.filter(c => c.kcal <= kl + 80).sort((a, b) => Math.abs(kl - a.kcal) - Math.abs(kl - b.kcal)).slice(0, n);
 }
 
+/* MACRO CLOSERS (29 Dec 2026, Sam: "say I've reached the fat total for the day… give me suggestions of what I can eat
+   to close the day, based on the total macros for every kind of category that I'm at"). One line per macro still
+   open: protein (10+ g left) and carbs (20+ g left), each with the two foods that give the most of that macro per kcal.
+   Candidates are his closers (the staples and what he has finished days with) and every library food at its usual
+   portion; foods tagged fat are out, as is anything that would push fat more than 3 g past the top of the guide or go
+   more than 60 kcal past the calories left. WHY per macro: it's how he asked for it, and a list ranked on one score
+   mixed a rice portion and a yoghurt with no way to see which gap each one fills. */
+export function macroLeft(T, t) {
+  t = t || { kcal: 0, p: 0, c: 0, f: 0 };
+  return { k: T.kcal - (t.kcal || 0), p: T.protein - (t.p || 0), c: T.carbs != null ? T.carbs - (t.c || 0) : null, f: T.fat ? T.fat[1] - (t.f || 0) : null };
+}
+export function macroClosers(ctx, L, n = 2, at = today()) {
+  if (!(L.k > 60)) return { p: [], c: [] };
+  const pool = closers(ctx, at).map(c => ({ name: c.name, m: c.items.reduce((a, x) => a.map((v, i) => v + (+x.m[i] || 0)), [0, 0, 0, 0]), fat: false }));
+  for (const l of ctx.library || []) {
+    const q = l.d || l.q, m = l.m.map(v => v * q / l.q);
+    pool.push({ name: (l.u === 'serving' ? (q === 1 ? '' : fmt(q) + '× ') : fmt(q) + ' ' + l.u + ' ') + (l.u === 'serving' && q === 1 ? l.n : l.n.replace(/^./, ch => ch.toLowerCase())), m, fat: (l.tags || []).includes('fat') });
+  }
+  const ok = pool.filter(x => !x.fat && x.m[0] >= 40 && x.m[0] <= L.k + 60 && (L.f == null || x.m[3] <= Math.max(0, L.f) + 3));
+  const best = (i, min) => { const seen = new Set(); return ok.filter(x => x.m[i] >= min).sort((a, b) => b.m[i] / b.m[0] - a.m[i] / a.m[0])
+    .filter(x => { const k = x.m.map(v => Math.round(v)).join(); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, n); };   // a staple and its library food are one food
+  return { p: L.p > 10 ? best(1, 8) : [], c: L.c != null && L.c > 20 ? best(2, 15) : [] };
+}
+const g0 = v => fmt(Math.max(0, v));
+export function macroCloseHtml(T, t, M) {
+  const L = macroLeft(T, t), one = x => `${esc(x.name)} <i>(${fmt(x.m[0])} kcal · ${fmt(x.m[1], 1)} P · ${fmt(x.m[2])} C · ${fmt(x.m[3], 1)} F)</i>`;
+  let s = `<b>${g0(L.k)} kcal</b> · ${g0(L.p)} g protein${L.c != null ? ` · ${g0(L.c)} g carbs` : ''}${L.f != null ? ` · ${L.f > 0 ? fmt(L.f) + ' g fat' : 'no fat'}` : ''} left`;
+  if (M.p.length) s += `\n🍗 Protein: ${M.p.map(one).join(' or ')}`;
+  if (M.c.length) s += `\n🍚 Carbs: ${M.c.map(one).join(' or ')}`;
+  return s;
+}
+
 /* How much of A (per unit kA kcal, pA protein) closes the day: the protein left or the calories left, whichever
    runs out first; aim narrows it to one. */
 const fit = (k, p, kl, pl, aim) => { const qK = kl > 0 && k > 0 ? kl / k : 0, qP = pl > 0 && p > 0 ? pl / p : Infinity; return aim === 'protein' ? (isFinite(qP) ? qP : 0) : aim === 'kcal' ? qK : Math.min(qK, qP); };

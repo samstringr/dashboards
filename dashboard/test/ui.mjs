@@ -613,16 +613,60 @@ if (process.argv[2] !== 'phone') {
   const rows = await page.evaluate(() => [...document.querySelectorAll('.widget[data-id=plan] .extab tr')].map(r => ({ t: r.innerText, prev: !!r.querySelector('[data-prev]') })));
   check('plan: a lift skipped in today\'s session shows its last sets, not "not logged"', rows.length > 1 && /42 kg × 8/.test(rows[0].t) && rows[1].prev && /33 kg × 11, 10/.test(rows[1].t) && !rows.some(r => /not logged/.test(r.t)), JSON.stringify(rows.slice(0, 3)));
 }
-// 25 Dec 2026: occasions, days not tracked on purpose (Christmas), shown apart from Away
+// 25-26 Dec 2026: exceptions, days not tracked on purpose (Christmas), shown apart from Away and plainly in Intake and Consistency
 { const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
   const a0 = (await mcpNode('get_snapshot', {})).structuredContent.config.away || { ranges: [] };
-  await mcpNode('put_config', { id: 'away', doc: { ranges: [{ from: dd(6), to: dd(5), note: 'Trip' }, { from: dd(3), to: dd(2), note: 'Made-up occasion', kind: 'occasion' }] } });
+  await mcpNode('put_config', { id: 'away', doc: { ranges: [{ from: dd(6), to: dd(5), note: 'Trip' }, { from: dd(3), to: dd(3), note: 'Made-up exception', kind: 'exception' }, { from: dd(2), to: dd(2), note: 'Old name', kind: 'occasion' }] } });
   await page.waitForTimeout(3000);
-  const oc = await page.evaluate(([o1, o2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]');
-    return { occ: [o1, o2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('occ')), tripOcc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('occ'),
-      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', occMark: !!ik?.querySelector('[data-mark=occ], [data-away=occ]') }; }, [dd(3), dd(2), dd(6)]);
-  check('occasion: Consistency outlines both days and counts them apart from away; Intake marks them and names them in its key', oc.occ.every(Boolean) && !oc.tripOcc && /2 occasions/.test(oc.sum) && /\d+ away/.test(oc.sum) && /occasion/.test(oc.leg) && oc.occMark, JSON.stringify(oc));
+  const ex = await page.evaluate(([e1, e2, t1]) => { const cal = document.querySelector('.widget[data-id=calendar]'), ik = document.querySelector('.widget[data-id=intake]'), k = ik?.querySelector('[data-c=k] svg');
+    return { exc: [e1, e2].map(d => cal?.querySelector(`i[data-d="${d}"]`)?.classList.contains('exc')), tripExc: cal?.querySelector(`i[data-d="${t1}"]`)?.classList.contains('exc'),
+      sum: cal?.querySelector('[data-sum]')?.textContent || '', leg: ik?.innerText || '', bracket: k?.querySelectorAll('path[data-away=exc]').length || 0,
+      band: k?.querySelectorAll('rect.excband').length || 0, named: [...(k?.querySelectorAll('text.plab') || [])].some(x => x.textContent === 'Exception') }; }, [dd(3), dd(2), dd(6)]);
+  // Intake: a gap with a dashed bracket, like away (26 Dec: no shading, no word, no faded bars)
+  check('exception: Consistency tints both days (the old name too) and counts them apart from away; Intake leaves a gap with a dashed bracket', ex.exc.every(Boolean) && !ex.tripExc && /2 exceptions/.test(ex.sum) && /exception/.test(ex.leg) && ex.bracket >= 1 && !ex.band && !ex.named, JSON.stringify(ex));
   await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
+}
+// 29 Dec 2026: the Calories widget, today's target beside maintenance measured from the last 28 days. Made-up data:
+// 2,000 kcal a day for the whole 28 days while weight falls 0.5 kg a week -> maintenance 2,000 + 0.5 x 7,700 / 7 = 2,550.
+{ const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
+  for (let n = 1; n <= 28; n++) await mcpNode('put_day', { date: dd(n), doc: { date: dd(n), items: [{ id: 'en' + n, n: 'Made-up meal', kcal: 2000, p: 150, c: 200, f: 60 }], ...(n % 2 ? { body: { w: 80 + (n * 0.5) / 7 } } : {}) } });
+  const L = (await mcpNode('get_snapshot', {})).structuredContent.config.layout;
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 5, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const en = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); return w ? { m: w.querySelector('[data-en=m] .big')?.textContent, t: w.querySelector('[data-en=t] .big')?.textContent, txt: w.innerText } : null; });
+  check('calories widget: target beside maintenance measured from the last 28 days (made-up: 2,550)', en && en.m === '2,550' && /^\d/.test(en.t || '') && /maintenance/.test(en.txt) && /kg a week/.test(en.txt), JSON.stringify(en));
+  await page.locator('.widget[data-id=energy-test]').screenshot({ path: `${OUT}v48-energy-${vp.width}.png` }).catch(() => {});
+  // at 14 x 3 (where Sam's Streaks widget sat) the two numbers still fit side by side
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 3, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const fit = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); if (!w) return null; const b = w.getBoundingClientRect(); const r = [...w.querySelectorAll('[data-en]')].map(e => e.getBoundingClientRect()); return { n: r.length, inside: r.every(x => x.right <= b.right + 1 && x.bottom <= b.bottom + 1 && x.left >= b.left - 1) }; });
+  await page.locator('.widget[data-id=energy-test]').screenshot({ path: `${OUT}v48-energy-small-${vp.width}.png` }).catch(() => {});
+  check('calories widget: at 14 x 3 both numbers fit', fit && fit.n === 2 && fit.inside, JSON.stringify(fit));
+  await mcpNode('put_config', { id: 'layout', doc: L }); await page.waitForTimeout(1500);
+}
+// 29 Dec 2026: fat and carb guides on Today, what closes the day once fat reaches its guide, and the Standards widget.
+// Made-up guide (fat 50-60 g) and a made-up fatty meal today.
+{ const snap0 = (await mcpNode('get_snapshot', {})).structuredContent.config, st0 = snap0.settings, L = snap0.layout;
+  const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date());
+  const day0 = (await mcpNode('get_snapshot', {})).structuredContent.days.find(d => d.date === td);
+  await mcpNode('put_config', { id: 'settings', doc: { ...st0, fatGuide: [50, 60] } });
+  await mcpNode('put_day', { date: td, doc: { date: td, items: [{ id: 'g1', n: 'Made-up fry-up', kcal: 800, p: 40, c: 50, f: 58 }] } });
+  await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'std-test', type: 'standards', x: 80, y: 0, w: 16, h: 12, cfg: {} }] } });
+  await page.waitForTimeout(3500);
+  const g = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=today]'); return w ? { guides: !!w.querySelector('[data-guides]'), txt: (w.querySelector('[data-guides]')?.innerText || '').replace(/\s+/g, ' '), close: (w.querySelector('[data-close]')?.innerText || '').replace(/\s+/g, ' ') } : null; });
+  check('today: carbs and fat shown against their guides', g && g.guides && /Carbs guide 50 \/ ~\d+ g/.test(g.txt) && /Fat guide 58 \/ 50–60 g/.test(g.txt), JSON.stringify(g));
+  check('today: fat guide reached, so what closes the day, per macro, nothing fat-tagged', g && /Fat guide reached\. To close the day:/.test(g.close) && /protein from|carbs from/.test(g.close), JSON.stringify(g && g.close));
+  const sd = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=std-test]'); return w ? { rows: [...w.querySelectorAll('[data-std]')].map(r => r.dataset.std + ':' + r.innerText.replace(/\s+/g, ' ')), err: /hit an error/.test(w.innerText) } : null; });
+  check('standards: training and food rows, fat and carbs included', sd && !sd.err && ['sessions', 'freq', 'vol', 'big', 'effort', 'deficit', 'protein', 'fat', 'carbs'].every(k => sd.rows.some(r => r.startsWith(k + ':'))), JSON.stringify(sd).slice(0, 600));
+  await page.click('.widget[data-id=std-test] [data-std=freq]'); await page.waitForTimeout(600);
+  const sh = await page.evaluate(() => { const s = document.querySelector('#sheet'); return s ? { txt: s.innerText.slice(0, 2000), rows: s.querySelectorAll('.vtab tbody tr').length } : null; });
+  await page.screenshot({ path: `${OUT}v49-standards-sheet-${vp.width}.png` });
+  check('standards: a row opens the reasons, with the per-muscle table', sh && /Standard:/.test(sh.txt) && /times a week = days in the rotation/.test(sh.txt) && sh.rows === 16, JSON.stringify(sh).slice(0, 300));
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+  await page.locator('.widget[data-id=std-test]').screenshot({ path: `${OUT}v49-standards-${vp.width}.png` }).catch(() => {});
+  await page.locator('.widget[data-id=today]').screenshot({ path: `${OUT}v49-today-guides-${vp.width}.png` }).catch(() => {});
+  await mcpNode('put_config', { id: 'settings', doc: st0 }); await mcpNode('put_config', { id: 'layout', doc: L });
+  await mcpNode('put_day', { date: td, doc: day0 || { date: td, items: [] } }); await page.waitForTimeout(1500);
 }
 check('no page errors', !errors.length, JSON.stringify(errors).slice(0, 400));
 await browser.close();

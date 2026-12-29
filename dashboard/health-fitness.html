@@ -18,7 +18,7 @@ body{margin:0}[hidden]{display:none!important}
   --accent:#e07b45; --accent-dim:#3a2318;
   --good:#7fb069; --good-dim:#1c2a19; --bad:#e2585a; --bad-dim:#2e1719; --warn:#d9a441; --warn-dim:#2c2314;
   --plan:#9b85cf; --plan-dim:#201b30;
-  --occ:#d9d4cc;    /* occasions (25 Dec 2026): days deliberately not tracked; a light dashed outline, clear of every series colour */
+  --exc:#d9d4cc;    /* exceptions (25-26 Dec 2026): days deliberately not tracked, like Christmas; light dashed outline and tint, clear of every series colour */
   --away:#c239b3;   /* away days: Microsoft Teams' out-of-office magenta (24 Nov 2026, Sam: "pink fits with the Teams standard") */
   --p:#d96a33; --c:#9a98a3; --f:#9a98a3; --kcal:#9a98a3; --wt:#3987e5; --bf:#3987e5;
   --cat-food:#d96a33; --cat-body:#3987e5; --cat-train:#199e70; --cat-misc:#8d8d97; --food-dim:#5b3220;
@@ -169,6 +169,12 @@ svg.i{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-widt
 @keyframes pulse{0%{box-shadow:0 0 0 1px var(--line-2)}100%{box-shadow:0 0 0 1px transparent}}
 @keyframes wfade{0%{opacity:.6}100%{opacity:1}}
 .sk{display:flex;flex-direction:column;gap:6px;flex:1;min-height:0;overflow:hidden}
+/* Standards (29 Dec 2026): one row per standard, a dot, yours, the standard; the reasons open in a sheet */
+.std-h{font:500 10.5px/1 var(--mono);color:var(--dim);margin:8px 0 2px}.std-h:first-child{margin-top:0}
+.std{display:grid;grid-template-columns:8px minmax(0,1fr) auto auto;gap:10px;align-items:baseline;padding:5px 0;border-top:1px solid var(--line);cursor:pointer;width:100%;background:none;border-left:0;border-right:0;border-bottom:0;color:var(--muted);font:inherit;text-align:left}
+.std:hover{color:var(--ink)}.std .d{width:7px;height:7px;border-radius:50%;align-self:center;background:var(--dim)}
+.std .you{color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}.std .sd{color:var(--dim);font-size:11.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.std-why{margin:4px 0 14px;color:var(--muted);line-height:1.5}.std-why b{color:var(--ink);font-weight:600}
 .sk-dots{display:grid;grid-template-columns:repeat(14,minmax(0,14px));justify-content:space-between;gap:3px}
 .sk-dots i{aspect-ratio:1;border-radius:3px;background:var(--s3)}
 .sk-dots i.sk-hit{background:var(--good)}.sk-dots i.sk-part{background:var(--good-dim);box-shadow:inset 0 0 0 1px var(--good)}
@@ -411,7 +417,7 @@ select.inp{padding-right:6px}
 .cal i s.ph.sl{width:2px;left:-2.5px}.cal i s.ph.st{height:2px;top:-2.5px}
 /* away with nothing logged keeps the empty day's grey and adds the magenta outline (24 Nov 2026, Sam: "keep the grey background") */
 .cal i.away{outline:1.25px solid var(--away);outline-offset:-1.25px}
-.cal i.occ{outline:1.25px dashed var(--occ);outline-offset:-1.25px}
+.cal i.exc{background:color-mix(in srgb,var(--exc) 45%,var(--s3));outline:1.25px dashed var(--exc);outline-offset:-1.25px}
 .cal i.sel{outline:1.5px solid var(--accent);outline-offset:-1.5px}
 .cal i:not(.future):hover{filter:brightness(1.35)}
 .pick{max-width:62%;height:26px;background:none;border:1px solid transparent;border-radius:6px;font-weight:600;font-size:12.5px;padding:0 4px;color:var(--ink);text-overflow:ellipsis}
@@ -3626,6 +3632,94 @@ function weighins() {
   for (const [date, d] of S.days) if (d.body && (d.body.w || d.body.bf || d.body.smm || d.body.waist)) out.push({date, ...d.body});
   return out.sort((a, b) => a.date < b.date ? -1 : 1);
 }
+/* MEASURED MAINTENANCE (29 Dec 2026, Sam: "current calories and maintenance calories… based on all the data that I've
+   been feeding into the dashboard… whatever's most scientifically backed"). Energy balance from his own numbers, the way
+   adaptive trackers work: over the last 28 days, the average intake on complete counted days, corrected by how fast
+   weight moved: maintenance = intake − (kg a week × 7,700 ÷ 7). 7,700 kcal is the usual figure for a kilo of body fat.
+   The weight rate is the Theil–Sen slope (the median of the slope between every pair of weigh-ins), so one heavy day
+   can't swing it. Weigh-ins on away or exception days, and for 3 days after an exception, are left out: that's food and
+   water, not tissue. Needs 10 complete days and 6 weigh-ins over 2 weeks; until then it says what's missing. The weekly
+   coach uses the same method. A formula (BMR × activity) is shown beside it: for one person it's often 10-15% out,
+   while this one settles on his own figure as the weeks go by. */
+function maintenance(end = addDays(today(), -1)) {
+  const from = addDays(end, -27), food = [];
+  for (let d = from; d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) food.push(t.kcal); }
+  const afterExc = d => [1, 2, 3].some(k => isExc(addDays(d, -k)));
+  const wl = weighins().filter(x => x.w && x.date >= from && x.date <= end && !awayOn(x.date) && !afterExc(x.date));
+  const out = {ok: false, food: food.length, wl: wl.length, from, end};
+  if (food.length < 10 || wl.length < 6 || diffDays(wl[0].date, wl[wl.length - 1].date) < 14) return out;
+  const sl = []; for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dd = diffDays(wl[i].date, wl[j].date); if (dd) sl.push((wl[j].w - wl[i].w) / dd); }
+  sl.sort((a, b) => a - b); const slope = sl.length % 2 ? sl[(sl.length - 1) / 2] : (sl[sl.length / 2 - 1] + sl[sl.length / 2]) / 2;
+  const intake = mean(food), perWk = slope * 7;
+  return {...out, ok: true, intake, perWk, maint: Math.round((intake - perWk * 7700 / 7) / 10) * 10};
+}
+/* STANDARDS (29 Dec 2026). The numbers each standard is judged on, over the same 28 days as maintenance().
+   pace = gym sessions a week, away and exception days left out of the count of days. A muscle's "day" in the rotation
+   is a session giving it 2+ hard sets (a set counts fully for its target muscle, half for one it trains partly, as in
+   the split builder); how often a week = days in the rotation × pace ÷ day types. Big lift = one the plan rests 3
+   minutes on (the heavy compounds). Keep muscles are shown but not judged: they're held, and legs also get football
+   and badminton (Sam, 29 Dec 2026: "happy with less optimal for legs"). */
+const STDS = {sessions: [3, 5], freq: 2, floor: 4, deficit: [300, 700]};
+function standards() {
+  const end = addDays(today(), -1), from = addDays(end, -27);
+  let days = 0; for (let d = from; d <= end; d = addDays(d, 1)) if (!awayOn(d)) days++;
+  const gym = allWorkouts().filter(w => w.kind === 'gym' && w.date >= from && w.date <= end && !awayOn(w.date)).length;
+  const pace = days ? gym / days * 7 : 0, P = S.plan, n = P?.sessions?.length || 0, pri = {...DEFAULT_PRIORITY, ...(P?.priority || {})};
+  const mus = MUSCLES.map(([m, label]) => {
+    let hits = 0, rot = 0;
+    for (const s of P?.sessions || []) { let v = 0; for (const e of s.ex) { const mm = musclesFor(e); if (mm && mm[m]) v += (+e.sets || 0) * mm[m]; } rot += v; if (v >= 2) hits++; }
+    return {m, label, grow: pri[m] === 'grow', hits, rot, perWk: n ? hits * pace / n : 0, sets: n ? rot * pace / n : 0};
+  });
+  const big = e => (+e.rest || 0) >= 3;
+  const clash = (P?.sessions || []).filter(s => { const B = s.ex.filter(big).map(musclesFor).filter(Boolean); return B.some(m => (m.chest || 0) >= 1) && B.some(m => (m.lats || 0) >= 1 || (m.upper || 0) >= 1); }).map(s => s.code);
+  const food = []; for (let d = from; d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) food.push(t); }
+  const avg = k => food.length ? mean(food.map(t => +t[k] || 0)) : null;
+  return {from, end, days, gym, pace, n, mus, clash, T: targets(), M: maintenance(end), food: food.length, kcal: avg('kcal'), p: avg('p'), c: avg('c'), f: avg('f')};
+}
+function stdRows(D = standards()) {
+  const G = D.mus.filter(x => x.grow), T = D.T, rule = (P => P?.rule || '')(S.plan);
+  const fq = G.filter(x => x.perWk >= STDS.freq - 0.01).length, low = [...G].sort((a, b) => a.perWk - b.perWk)[0];
+  const vol10 = G.filter(x => x.sets >= 10).length, vol4 = G.filter(x => x.sets >= STDS.floor).length;
+  const def = D.M.ok && D.kcal != null ? D.M.maint - D.kcal : null;
+  const train = [
+    {k: 'sessions', lab: 'Sessions a week', you: fmt(D.pace, 1), sd: `${STDS.sessions[0]}–${STDS.sessions[1]}`, st: D.pace >= STDS.sessions[0] ? 'good' : D.pace >= 2 ? 'warn' : 'bad',
+      std: 'Train 3–5 days a week.', why: `${D.gym} gym sessions in the last 28 days${D.days < 28 ? ` (${28 - D.days} away or exception days left out)` : ''}. Your plan rotates ${D.n} day types, so at ${fmt(D.pace, 1)} a week one rotation takes ${D.pace ? fmt(D.n / D.pace * 7, 1) : '–'} days; at 4 a week it takes ${D.n ? fmt(D.n / 4 * 7, 1) : '–'}. Every training number below scales with this one. Source: the reel you adopted on 29 Dec 2026 (3 days full body, 4 upper/lower, 5 a mix).`},
+    {k: 'freq', lab: 'Each grow muscle a week', you: low ? `${fmt(low.perWk, 2)}× ${esc(low.label.toLowerCase())}` : '–', sd: `${STDS.freq}× +`, st: !G.length ? '' : fq === G.length ? 'good' : low.perWk >= 1.5 ? 'warn' : 'bad',
+      std: 'Train each muscle 2–3 times a week.', why: `<b>${fq} of ${G.length}</b> grow muscles reach 2× a week at your pace; the lowest is shown. Counted per 7 days on the calendar, not per run through the plan: <b>times a week = days in the rotation that train it × sessions a week ÷ ${D.n}</b>. So a muscle on 2 of ${D.n} days gets ${fmt(2 * D.pace / (D.n || 1), 2)}× at ${fmt(D.pace, 1)} sessions and ${fmt(2 * 4 / (D.n || 1), 2)}× at 4. With weekly sets equal, how often matters little (Schoenfeld, Grgic and Krieger 2019); training a muscle twice beats once (Schoenfeld, Ogborn and Krieger 2016). The real gain is fresh sets: past about 11 sets for one muscle in one session, more that day adds little (Remmert, Zourdos et al. 2025). Keep muscles aren't judged: legs also get football and badminton.`},
+    {k: 'vol', lab: 'Weekly sets, grow muscles', you: `${vol10} of ${G.length} at 10+`, sd: `${STDS.floor} min · 10+`, st: !G.length ? '' : vol10 === G.length ? 'good' : vol4 === G.length ? 'warn' : 'bad',
+      std: '4–12 hard sets per muscle a week; 10+ to grow.', why: `At your pace, <b>${vol4} of ${G.length}</b> grow muscles get the reel's minimum of ${STDS.floor} hard sets a week and <b>${vol10}</b> reach 10, where the plan's grow band starts: in the dose–response studies, 10+ weekly sets built clearly more muscle than under 5 (Schoenfeld, Ogborn and Krieger 2017). A set counts fully for the muscle it targets and half for one it trains partly (a row is ½ biceps).`},
+    {k: 'big', lab: 'Big chest and back lifts', you: D.clash.length ? 'same day: ' + D.clash.map(esc).join(', ') : 'separate days', sd: 'separate', st: S.plan ? (D.clash.length ? 'bad' : 'good') : '',
+      std: 'The big chest lifts and the big back lifts go on different days.', why: `Your rule (29 Dec 2026): the big chest and back lifts (incline DB bench, chest-supported row…) on different days, so each gets your best sets; single-muscle isolation work (curls, pushdowns, flyes, laterals) fills the lighter days. "Big" = a lift your plan rests 3 minutes on.`},
+    {k: 'effort', lab: 'Effort', you: 'RPE 9–10', sd: '0–1 from failure', st: '',
+      std: 'Every working set close to failure.', why: `The last set of each exercise ends within 0–1 reps of failure: RPE 10 on machines and cables, 9 on free weights. Muscle grows from sets taken close to failure across a wide rep range (Schoenfeld et al. 2017), so the ranges stop at 12 and effort, not rep count, does the work.${rule ? ' <b>Progression:</b> ' + esc(rule) : ''}`}
+  ];
+  const diet = [
+    {k: 'deficit', lab: 'Under maintenance', you: def != null ? fmt(def) : '–', sd: '~500 kcal', st: def == null ? '' : def >= STDS.deficit[0] && def <= STDS.deficit[1] ? 'good' : def >= 150 && def <= 900 ? 'warn' : 'bad',
+      std: 'Eat about 500 kcal under maintenance.', why: def != null ? `You ate <b>${fmt(D.kcal)}</b> a day on ${D.food} full days against a measured maintenance of <b>${fmt(D.M.maint)}</b> (see Calories): ${fmt(def)} under, about ${fmt(def * 7 / 7700, 2)} kg of fat a week (× 7 ÷ 7,700). Source: the reel: find maintenance from 1–2 weeks of food and weight, then go about 500 under.` : 'Needs 10 full days and 6 weigh-ins in the last 28 days.'},
+    {k: 'protein', lab: 'Protein', you: D.p != null ? fmt(D.p) + ' g' : '–', sd: T.ok ? T.protein + '+ g' : '–', st: D.p == null || !T.ok ? '' : D.p >= T.protein - 5 ? 'good' : D.p >= T.protein - 20 ? 'warn' : 'bad',
+      std: 'About 1 g per lb of bodyweight.', why: T.ok ? `Your target is ${S.settings.protPerKg} g per kg = <b>${T.protein} g</b> (1 g per lb would be ${fmt(T.w * 2.2046)} g). In a deficit, protein is what keeps the muscle. 28-day average on full days: ${D.p != null ? fmt(D.p) + ' g' : '–'}.` : esc(T.why || '')},
+    ...(T.ok && T.fat ? [
+      {k: 'fat', lab: 'Fat', you: D.f != null ? fmt(D.f) + ' g' : '–', sd: `${T.fat[0]}–${T.fat[1]} g`, st: D.f == null ? '' : D.f <= T.fat[1] ? 'good' : D.f <= T.fat[1] + 15 ? 'warn' : 'bad',
+        std: 'Fat 40–70 g a day.', why: `Your guide is <b>${T.fat[0]}–${T.fat[1]} g</b> (settings), inside the reel's 40–70 g. A guide, not a limit: fat is the easiest macro to overshoot on a fixed budget, and every 10 g of fat over costs about 22 g of carbs. Once you reach it, Today and the bot suggest what closes the day.`},
+      {k: 'carbs', lab: 'Carbs', you: D.c != null ? fmt(D.c) + ' g' : '–', sd: `~${fmt(T.carbs)} g`, st: D.c == null ? '' : D.c >= T.carbs - 30 ? 'good' : D.c >= T.carbs - 70 ? 'warn' : 'bad',
+        std: 'The rest of the calories as carbs, around training.', why: `What's left after protein and fat: (${fmt(T.kcal)} − 4 × ${T.protein} − 9 × ${fmt((T.fat[0] + T.fat[1]) / 2)}) ÷ 4 ≈ <b>${fmt(T.carbs)} g</b>. Put them in the meals before and after training: they fuel the sets.`}] : [])
+  ];
+  return {groups: [{h: 'Training', rows: train}, {h: 'Food · last 28 days', rows: diet}], D,
+    foot: `${dShort(D.from)} – ${dShort(D.end)}: ${D.gym} gym sessions, ${D.food} full days. Green meets it, amber is close, red is short. Click a row for why.`};
+}
+function openStandards(focus) {
+  const R = stdRows(), D = R.D;
+  openSheet('Standards', b => {
+    b.innerHTML = R.groups.map(g => `<div class="sec"><h5>${g.h}</h5>${g.rows.map(r => `<div data-why="${r.k}" style="scroll-margin-top:12px"><div class="row between" style="gap:10px"><b style="font-weight:600">${r.lab}</b><span class="num"><i class="d" style="display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--${r.st || 'dim'})"></i><b>${r.you}</b> <span class="dim">· ${r.sd}</span></span></div>
+      <div class="std-why"><b>Standard:</b> ${esc(r.std)} ${r.why}</div>${r.k === 'vol' ? stdTable(D) : ''}</div>`).join('')}</div>`).join('');
+    const f = b.querySelector(`[data-why="${focus}"]`); if (f) setTimeout(() => f.scrollIntoView({block: 'start'}), 30);
+  });
+}
+function stdTable(D) {
+  return `<div style="overflow-x:auto;margin:-6px 0 14px"><table class="vtab"><thead><tr><th style="text-align:left">Muscle</th><th>Days of ${D.n}</th><th>× a week</th><th>Sets a week</th></tr></thead><tbody>
+    ${D.mus.map(x => `<tr><td style="text-align:left">${x.label} <span class="dim">${x.grow ? 'grow' : 'keep'}</span></td><td>${x.hits}</td><td style="color:var(--${!x.grow ? 'muted' : x.perWk >= 1.99 ? 'good' : x.perWk >= 1.5 ? 'warn' : 'bad'})">${fmt(x.perWk, 2)}</td><td style="color:var(--${!x.grow ? 'muted' : x.sets >= 10 ? 'good' : x.sets >= 4 ? 'warn' : 'bad'})">${fmt(x.sets, 1)}</td></tr>`).join('')}</tbody></table>
+    <div class="cap">At your pace of ${fmt(D.pace, 1)} sessions a week. A day counts for a muscle when that session gives it 2+ hard sets.</div></div>`;
+}
 function rollAvg(list, date, key, span = 7) {
   const v = list.filter(x => x[key] != null && x.date <= date && diffDays(x.date, date) < span).map(x => +x[key]);
   return mean(v);
@@ -3717,8 +3811,40 @@ function targets(at = today()) {
   const ph = PHASES[E.phase];
   const kcal = Math.round((tdee + ph.off + adjust) / 10) * 10;
   const protein = Math.max(+st.protFloor || 0, Math.round(st.protPerKg * w / 5) * 5);
-  return {ok: true, w, age, bmr, tdee, ph, phase: E.phase, mult, adjust, kcal, protein, last: last.date, stale: diffDays(last.date, at)};
+  return {ok: true, w, age, bmr, tdee, ph, phase: E.phase, mult, adjust, kcal, protein, last: last.date, stale: diffDays(last.date, at), ...macroGuides(st, kcal, protein)};
 }
+/* Fat and carb GUIDES (29 Dec 2026, Sam: "not necessarily strict ones, but guides"). The fat range is settings.fatGuide
+   [lo, hi] in grams, never a number in code; carbs are what the calories leave after protein and the middle of the fat
+   range: (kcal − 4 × protein − 9 × fat) ÷ 4, to the nearest 5 g. WHY: the reel Sam follows says fat 40–70 g and the rest
+   carbs, with carbs around training; his log ran over on fat and under on carbs. Same function as the bot's (model.js).
+   No fatGuide → no guides. */
+/* Carbs and fat on Today as guides: thin bars with no fill colour of their own, the fat bar amber only past the top of
+   its range. Not meters: a guide is somewhere to land near, not a line to hit. */
+function guideRow(t, T) {
+  const bar = (v, of, over) => `<div class="bar" style="height:3px"><i style="width:${Math.min(100, (v || 0) / of * 100)}%;background:${over ? 'var(--warn)' : 'var(--dim)'}"></i></div>`;
+  return `<div class="grid2" style="gap:10px" data-guides><div><div class="row between"><span class="lab">Carbs <span class="dim">guide</span></span><span class="num"><b>${fmt(t.c)}</b> <span class="dim">/ ~${fmt(T.carbs)} g</span></span></div>${bar(t.c, T.carbs)}</div>
+    <div><div class="row between"><span class="lab">Fat <span class="dim">guide</span></span><span class="num"><b>${fmt(t.f)}</b> <span class="dim">/ ${T.fat[0]}–${T.fat[1]} g</span></span></div>${bar(t.f, T.fat[1], t.f > T.fat[1])}</div></div>`;
+}
+function closeTxt(T, t) {
+  const R = macroPicks(T, t); if (!R.p.length && !R.c.length) return '';
+  return `<br><span data-close>Fat guide ${t.f > T.fat[1] ? 'passed' : 'reached'}. To close the day:${R.p.length ? ` protein from <b style="color:var(--ink)">${R.p.map(pickTxt).join('</b> or <b style="color:var(--ink)">')}</b>` : ''}${R.p.length && R.c.length ? ';' : ''}${R.c.length ? ` carbs from <b style="color:var(--ink)">${R.c.map(pickTxt).join('</b> or <b style="color:var(--ink)">')}</b>` : ''}.</span>`;
+}
+function macroGuides(st, kcal, protein) {
+  const g = Array.isArray(st.fatGuide) && st.fatGuide.length === 2 ? st.fatGuide.map(Number) : null;
+  if (!g || !(g[0] > 0) || !(g[1] >= g[0])) return {fat: null, carbs: null};
+  return {fat: g, carbs: Math.max(0, Math.round((kcal - 4 * protein - 9 * (g[0] + g[1]) / 2) / 4 / 5) * 5)};
+}
+/* What closes the day, per macro still open (29 Dec 2026): the bot's rule (close.js), from the library only. Foods
+   tagged fat are out, and anything that would push fat more than 3 g past the guide or go 60 kcal past what's left. */
+function macroPicks(T, t, n = 2) {
+  const L = {k: T.kcal - (t.kcal || 0), p: T.protein - (t.p || 0), c: T.carbs - (t.c || 0), f: T.fat[1] - (t.f || 0)};
+  if (L.k <= 60) return {L, p: [], c: []};
+  const ok = S.library.map(l => { const q = l.d || l.q; return {l, q, m: l.m.map(v => v * q / l.q)}; })
+    .filter(x => !(x.l.tags || []).includes('fat') && x.m[0] >= 40 && x.m[0] <= L.k + 60 && x.m[3] <= Math.max(0, L.f) + 3);
+  const best = (i, min) => ok.filter(x => x.m[i] >= min).sort((a, b) => b.m[i] / b.m[0] - a.m[i] / a.m[0]).slice(0, n);
+  return {L, p: L.p > 10 ? best(1, 8) : [], c: L.c > 20 ? best(2, 15) : []};
+}
+const pickTxt = x => `${x.l.u === 'serving' ? (x.q === 1 ? '' : fmt(x.q) + '× ') : fmt(x.q) + ' ' + x.l.u + ' '}${esc(x.l.n.toLowerCase())}`;
 function correction() {
   const wl = weighins().filter(x => x.w);
   const ph = PHASES[S.settings.phase] || PHASES.recomp;
@@ -3873,8 +3999,9 @@ function chart(host, o) {
   const phD = o.phases === false ? null : (o.phaseDates || o.dates), phX = i => padL + band * i;
   if (phD && phD.length === n) phaseOverlay(svg, phD, phX, band, padT, ph, 'band');
   // away days with no bar to outline: a bracket under the baseline across the run
-  if (o.away) { const bars = o.series.find(x => x.type === 'bar');   // o.away: true or 'away' for a trip, 'occ' for an occasion
-    for (const k of ['away', 'occ']) for (const [a, z] of awayRuns(o.away.map((f, i) => f && (f === 'occ') === (k === 'occ') && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3, k === 'occ')); }
+  if (o.away) { const bars = o.series.find(x => x.type === 'bar');   // o.away: true or 'away' for a trip, 'exc' for an exception
+    for (const k of ['away', 'exc']) for (const [a, z] of awayRuns(o.away.map((f, i) => f && (f === 'exc') === (k === 'exc') && !(bars && bars.vals[i] != null)))) svg.append(awayBracket(padL + band * a + 2, padL + band * (z + 1) - 2, padT + ph + 1, 3, k === 'exc'));
+  }
   for (const s of o.series) {
     const col = s.color;
     if (s.type === 'bar') {
@@ -3895,7 +4022,7 @@ function chart(host, o) {
         svg.append(sv('path', {d, style: hatched ? `fill:url(#${hid});stroke:${col};stroke-width:1` : `fill:${col}` + (s.dim && s.dim[i] ? ';fill-opacity:.45' : '')}));
         if (s.marks && s.marks[i]) {   // an outline round the whole bar: green hit, red missed, magenta away (15 Nov 2026 green only; 24 Nov all three)
           const o = Math.min(2, Math.max(1, (band - bw) / 4)), X0 = x0 - o, X1 = x1 + o, Y0 = y - o, Yb = y0 + o, q = Math.min(r + o, (X1 - X0) / 2, (Yb - Y0) / 2);
-          svg.append(sv('path', {class: 'hitmark', d: `M${X0},${Yb - q}V${Y0 + q}Q${X0},${Y0} ${X0 + q},${Y0}H${X1 - q}Q${X1},${Y0} ${X1},${Y0 + q}V${Yb - q}Q${X1},${Yb} ${X1 - q},${Yb}H${X0 + q}Q${X0},${Yb} ${X0},${Yb - q}Z`, 'data-mark': s.marks[i] === true ? 'hit' : s.marks[i], style: `fill:none;stroke:${MARK[s.marks[i]] || MARK.hit};stroke-width:1.25;stroke-opacity:.85${s.marks[i] === 'occ' ? ';stroke-dasharray:3 2' : ''}`}));
+          svg.append(sv('path', {class: 'hitmark', d: `M${X0},${Yb - q}V${Y0 + q}Q${X0},${Y0} ${X0 + q},${Y0}H${X1 - q}Q${X1},${Y0} ${X1},${Y0 + q}V${Yb - q}Q${X1},${Yb} ${X1 - q},${Yb}H${X0 + q}Q${X0},${Yb} ${X0},${Yb - q}Z`, 'data-mark': s.marks[i] === true ? 'hit' : s.marks[i], style: `fill:none;stroke:${MARK[s.marks[i]] || MARK.hit};stroke-width:1.25;stroke-opacity:.85${s.marks[i] === 'exc' ? ';stroke-dasharray:3 2' : ''}`}));
         }
       });
     } else if (s.type === 'line') {
@@ -4067,7 +4194,7 @@ function phaseTag(d) { const k = phaseKey(d); return k === 'recomp' || !phaseSin
 function tipDay(d, t, extra = '') {
   let tag = ''; extra = phaseTag(d) + extra;
   if (d === today()) tag = ' <span class="t">· in progress</span>';
-  else if (awayOn(d)) tag = ' <span class="t">· ' + awayWord(d) + ', ' + esc(awayLabel(d)) + '</span>';
+  else if (awayOn(d)) tag = ' <span class="t">· ' + awayWord(d) + ', ' + esc(awayLabel(d)) + (isExc(d) ? ': not counted' : '') + '</span>';
   else if (t?.void) tag = ' <span class="t">· excluded</span>';
   else if (t?.partial) tag = ' <span class="t">· partial</span>';
   else if (t?.src === 'legacy') tag = ' <span class="t">· ' + esc(t.conf) + '</span>';
@@ -4340,7 +4467,7 @@ function logReadout(L, d, weekly) {
   const x = stepsOn(d), list = L.byDay.get(d) || [];
   const bits = [d > td ? 'still to come' : x ? fmt(x.n) + ' steps' + (x.partial ? ' so far' : x.n >= stT ? ' ✓' : '') : 'no steps'];
   for (const w of list) bits.push(esc(sessionLine(w)) + (w.kind !== 'gym' ? ` <span class="dim">(${esc(intensityTxt(w))})</span>` : ''));
-  if (awayOn(d)) bits.push(`<span style="color:var(${isOcc(d) ? '--occ' : '--away'})">${awayWord(d)}, ${esc(awayLabel(d))}</span>`);
+  if (awayOn(d)) bits.push(`<span style="color:var(${isExc(d) ? '--exc' : '--away'})">${awayWord(d)}, ${esc(awayLabel(d))}</span>`);
   { const k = phaseKey(d); if (k !== 'recomp' && phaseSince(d)) bits.push(`<span style="color:${PHASES[k].tint}">${PHASES[k].label.toLowerCase()}, day ${phaseDay(d)}</span>`); }
   L.rd.innerHTML = `<span>${logWeekName(c, td)}</span> · <b style="color:var(--ink)">${WD[parse(d).getDay()]} ${dShort(d)}</b> ${bits.join(' · ')}`;
 }
@@ -4380,7 +4507,7 @@ function drawLog(host, inst, o) {
     if (daily) steps.forEach((x, j) => { if (x && !x.partial && x.n >= stT) svg.append(sv('circle', {cx: X(j) + slot / 2, cy: YS(x.n), r: 1.8, style: 'fill:var(--ink)'})); });
   }
   // away: Intake's magenta bracket, 3 px under the baseline
-  if (daily) for (const k of ['away', 'occ']) for (const [a, z] of awayRuns(Array.from({length: D}, (_, j) => awayKind(addDays(start, j)) === k))) svg.append(awayBracket(X(a) + 1, X(z + 1) - 1, yb + 1.5, 3, k === 'occ'));
+  if (daily) for (const k of ['away', 'exc']) for (const [a, z] of awayRuns(Array.from({length: D}, (_, j) => awayKind(addDays(start, j)) === k))) svg.append(awayBracket(X(a) + 1, X(z + 1) - 1, yb + 1.5, 3, k === 'exc'));
   const idx = compact ? [] : weeks <= 2 ? [0, weeks - 1] : [0, Math.floor((weeks - 1) / 2), weeks - 1];
   idx.forEach((i, q) => { const t = sv('text', {x: q === 0 ? padL : q === idx.length - 1 ? W - padR : X(7 * i) + wkW / 2, y: H - 3, 'text-anchor': q === 0 ? 'start' : q === idx.length - 1 ? 'end' : 'middle'}); t.textContent = dShort(cols[i].mon); svg.append(t); });
   const hw = sv('rect', {y: padT, height: ph, width: wkW, style: 'fill:var(--ink);fill-opacity:.04', visibility: 'hidden'}), hd = sv('rect', {y: padT, height: ph, width: slot, style: 'fill:var(--ink);fill-opacity:.1', visibility: 'hidden'});
@@ -4424,16 +4551,20 @@ function awayOn(date) { return (S.away?.ranges || []).find(r => r.from <= date &
    magenta (--away, Teams' out-of-office colour) away; a run of away days with nothing to outline gets a magenta
    bracket under the baseline. Same in Intake, the Training log, Consistency and the Today chip. History: a full-height
    dashed box (23 Nov, too heavy), then a faint dotted line (too subtle). */
-function awayLabel(date) { const r = awayOn(date); return r ? (String(r.note || '').split(/[,(]/)[0].trim() || (r.kind === 'occasion' ? 'Occasion' : 'Away')) : ''; }
-/* OCCASIONS (25 Dec 2026, Sam: "a day like Christmas, I'm not going to track any calories… let's do something new other
-   than away, just because away implies a trip"). An occasion is an away range with kind 'occasion', so it follows the
-   same rules (not judged against target, left out of averages and streaks, no reminders) and the bot's /back ends it,
-   but it shows as its own thing: a light dashed outline instead of Away's magenta, the word "occasion", its own count. */
-const isOcc = d => awayOn(d)?.kind === 'occasion';
-const awayWord = d => isOcc(d) ? 'occasion' : 'away';
-const awayKind = d => awayOn(d) ? (isOcc(d) ? 'occ' : 'away') : false;   // per-day flag for charts: 'away', 'occ' or false
-const MARK = {hit: 'var(--good)', miss: 'var(--bad)', away: 'var(--away)', occ: 'var(--occ)'};
-const awayBracket = (xa, xz, y, depth, occ = false) => sv('path', {d: `M${xa},${y}V${y + depth}H${xz}V${y}`, style: `fill:none;stroke:var(${occ ? '--occ' : '--away'});stroke-width:1.25;stroke-linejoin:round${occ ? ';stroke-dasharray:3 2' : ''}`, 'data-away': occ ? 'occ' : 1});
+function awayLabel(date) { const r = awayOn(date); return r ? (String(r.note || '').split(/[,(]/)[0].trim() || (isExcR(r) ? 'Exception' : 'Away')) : ''; }
+/* EXCEPTIONS (25 Dec 2026, Sam: "a day like Christmas, I'm not going to track any calories… let's do something new other
+   than away, just because away implies a trip"; named 26 Dec: "exception… going against the grain, the trend, and
+   that's more what we want"). An exception is an away range with kind 'exception' ('occasion', its first name, still
+   reads as one), so it follows the same rules (not judged against target, out of averages and streaks, no reminders,
+   /back ends it) and shows as its own thing: a light dashed outline and tint instead of Away's magenta. In Intake its
+   days are a gap with a dashed bracket (the hover still shows what was logged); Consistency tints its cells whether or
+   not anything was logged. */
+const isExcR = r => r?.kind === 'exception' || r?.kind === 'occasion';
+const isExc = d => isExcR(awayOn(d));
+const awayWord = d => isExc(d) ? 'exception' : 'away';
+const awayKind = d => awayOn(d) ? (isExc(d) ? 'exc' : 'away') : false;   // per-day flag for charts: 'away', 'exc' or false
+const MARK = {hit: 'var(--good)', miss: 'var(--bad)', away: 'var(--away)', exc: 'var(--exc)'};
+const awayBracket = (xa, xz, y, depth, exc = false) => sv('path', {d: `M${xa},${y}V${y + depth}H${xz}V${y}`, style: `fill:none;stroke:var(${exc ? '--exc' : '--away'});stroke-width:1.25;stroke-linejoin:round${exc ? ';stroke-dasharray:3 2' : ''}`, 'data-away': exc ? 'exc' : 1});
 function awayRuns(flags) { const out = []; flags.forEach((a, i) => { if (!a) return; const l = out[out.length - 1]; if (l && l[1] === i - 1) l[1] = i; else out.push([i, i]); }); return out; }
 function sessionLine(w) {
   const bits = [w.label || w.kind]; if (w.km) bits.push(fmt(w.km, w.km % 1 ? 1 : 0) + ' km'); if (w.min) bits.push(w.min + ' min');
@@ -4462,7 +4593,7 @@ const WT = {
       const T = targets(S.sel), t0 = dayTotals(S.sel), t = t0 || {kcal: 0, p: 0, c: 0, f: 0}, d = dayDoc(S.sel), isToday = S.sel === today();
       const status = (!d || (!d.items?.length && !d.legacy) ? '<span class="chip">Not logged</span>'
         : t.void ? '<span class="chip bad">Excluded</span>' : t.partial ? '<span class="chip warn">Partial</span>'
-        : isToday ? '<span class="chip acc">In progress</span>' : '<span class="chip good">Complete</span>') + (awayOn(S.sel) ? (isOcc(S.sel) ? ` <span class="chip" style="border:1px dashed var(--occ);color:var(--occ)" title="An occasion: not tracked on purpose, so not judged or averaged">Occasion · ${esc(awayLabel(S.sel))}</span>` : ` <span class="chip" style="border-color:var(--away);color:var(--away)" title="An away day: shown, not judged or averaged">Away · ${esc(awayLabel(S.sel))}</span>`) : '');
+        : isToday ? '<span class="chip acc">In progress</span>' : '<span class="chip good">Complete</span>') + (awayOn(S.sel) ? (isExc(S.sel) ? ` <span class="chip" style="border:1px dashed var(--exc);color:var(--exc)" title="An exception: not tracked on purpose, so not judged or averaged">Exception · ${esc(awayLabel(S.sel))}</span>` : ` <span class="chip" style="border-color:var(--away);color:var(--away)" title="An away day: shown, not judged or averaged">Away · ${esc(awayLabel(S.sel))}</span>`) : '');
       const kcalTot = t.kcal || 0, share = g => kcalTot ? Math.round(g / kcalTot * 100) : 0;
       const meter = (lab, col, v, of, unit, warnOver) => {
         const pc = of ? clamp(v / of, 0, 1.25) : 0;
@@ -4475,13 +4606,13 @@ const WT = {
         const kLeft = T.kcal - t.kcal, pLeft = T.protein - t.p;
         let left = (pLeft > 0 ? '<b style="color:var(--ink)">' + fmt(pLeft) + ' g</b> protein' : 'Protein floor <b style="color:var(--good)">hit</b>')
           + (kLeft >= 0 ? ' · <b style="color:var(--ink)">' + fmt(kLeft) + '</b> kcal left' : ' · <b style="color:var(--warn)">' + fmt(-kLeft) + '</b> kcal over');
-        if (isToday && t.kcal > 0 && pLeft > 5 && pLeft <= 90 && kLeft > 0) {
+        if (isToday && t.kcal > 0 && pLeft > 5 && pLeft <= 90 && kLeft > 0 && !(T.fat && t.f >= T.fat[0])) {   // past the fat guide, closeTxt below says it per macro
           const best = S.library.filter(x => x.u === 'g' && (x.d || 0) >= 100 && x.m[1] / Math.max(1, x.m[0]) >= 0.1).sort((a, c) => (c.m[1] / c.m[0]) - (a.m[1] / a.m[0]) || (c.v ? 1 : 0) - (a.v ? 1 : 0))[0];
           if (best) { const g = Math.min(Math.ceil(pLeft / best.m[1] * best.q / 10) * 10, Math.floor(kLeft / best.m[0] * best.q / 10) * 10, (best.d || 100) * 2.5); if (g >= 50) { const m = libMacros(best, g); left += `<br>Protein first: <b style="color:var(--ink)">${g} g ${esc(best.n.toLowerCase())}</b> = ${fmt(m[1])} g for ${fmt(m[0])} kcal.`; } }
         } else if (isToday && pLeft > 5 && kLeft <= 0) left += '<br>Calories spent with protein short: whey or cottage cheese closes it cheapest.';
         head = `<div class="meters">${meter('Protein', 'var(--p)', t.p, T.protein, ' g')}${meter('Calories', 'var(--kcal)', t.kcal, T.kcal, '', true)}</div>
-          <div class="stats"><span>Carbs <b>${fmt(t.c)} g</b> <span class="dim">${share(t.c * 4)}%</span></span><span>Fat <b>${fmt(t.f)} g</b> <span class="${share(t.f * 9) > 35 && t.kcal > 400 ? 'est' : 'dim'}">${share(t.f * 9)}%</span></span><span class="dim">of kcal</span></div>
-          <div class="cap">${left}</div>`;
+          ${T.fat ? guideRow(t, T) : `<div class="stats"><span>Carbs <b>${fmt(t.c)} g</b> <span class="dim">${share(t.c * 4)}%</span></span><span>Fat <b>${fmt(t.f)} g</b> <span class="${share(t.f * 9) > 35 && t.kcal > 400 ? 'est' : 'dim'}">${share(t.f * 9)}%</span></span><span class="dim">of kcal</span></div>`}
+          <div class="cap">${left}${T.fat && isToday && t.f >= T.fat[0] ? closeTxt(T, t) : ''}</div>`;
       }
       const showList = S.layoutMode === 'stack' || inst.h >= 9;
       b.innerHTML = `<div class="row between"><span class="lab">${dLong(S.sel)}</span><span class="row" style="gap:6px">${backBtn()}${status}</span></div>${head}`
@@ -4530,7 +4661,7 @@ const WT = {
           ${hit != null && cnt.length ? `<span>Floor hit <b>${Math.round(hit / cnt.length * 100)}%</b></span>` : ''}
           ${stk && stk.both.best ? `<span title="Days in a row with protein at its floor and calories within 10% of target. Best: ${stk.both.best}">Streak <b>${stk.both.cur}</b> day${stk.both.cur === 1 ? '' : 's'}</span>` : ''}
           <span class="dim">${cnt.length} complete day${cnt.length === 1 ? '' : 's'} of ${R}</span></div>
-        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayKind(d) === 'away') ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '') + (dates.some(isOcc) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;outline:1.25px dashed var(--occ);outline-offset:-1.25px"></span>occasion</span>' : '')}</div><div class="chart" data-c="k"></div>
+        <div class="pl"><span class="sw" style="background:var(--kcal)"></span>Calories${weekly ? '' : ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--good)"></span>on target</span> <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--bad)"></span>missed</span>' + (dates.some(d => awayKind(d) === 'away') ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;box-shadow:inset 0 0 0 1.25px var(--away)"></span>away</span>' : '') + (dates.some(isExc) ? ' <span class="dim" style="margin-left:8px;display:inline-flex;gap:6px;align-items:center"><span class="sw" style="background:none;height:5px;border:1.25px dashed var(--exc);border-top:0;border-radius:0;box-sizing:border-box"></span>exception</span>' : '')}</div><div class="chart" data-c="k"></div>
         <div class="pl"><span class="sw" style="background:var(--p)"></span>Protein, g</div><div class="chart" data-c="p"></div>`;
       let n, kv, pv, hatch, xl, tip, si = null, weekKeys = null;   // si: weekly bars mark the selected day's week
       if (weekly) {
@@ -4540,12 +4671,14 @@ const WT = {
         hatch = null; xl = i => dShort(weeks[i]); si = weeks.indexOf(monday(S.sel));
         tip = i => { const c = map.get(weeks[i]); return '<b>Week of ' + dShort(weeks[i]) + '</b><br>' + (c.length ? 'avg ' + fmt(kv[i]) + ' kcal · ' + fmt(pv[i]) + ' g P<br><span class="t">' + c.length + ' complete day' + (c.length > 1 ? 's' : '') + '</span>' : '<span class="t">no complete days</span>'); };
       } else {
-        n = R; kv = tots.map(t => t && !t.void ? t.kcal : null); pv = tots.map(t => t && !t.void ? t.p : null);
+        // an exception day is a gap, like an away day with nothing logged (26 Dec 2026, Sam: "I'd rather it just be a gap"):
+        // what was eaten is off-plan on purpose, so it stays out of the chart (and its scale); the hover still shows it
+        var aw = dates.map(awayKind), td0 = today();
+        n = R; kv = tots.map((t, i) => t && !t.void && aw[i] !== 'exc' ? t.kcal : null); pv = tots.map((t, i) => t && !t.void && aw[i] !== 'exc' ? t.p : null);
         // an outline round each bar that hit: calories within 10% (complete days only, so never today), protein at its floor (today too: once reached it can't be undone)
         const hits = dates.map((d, i) => d === today() && tots[i] && !tots[i].void ? {p: tots[i].p >= (targetsOn(d).protein || Infinity) - 0.5, k: false} : dayHit(d, tots[i]));
-        var aw = dates.map(awayKind), td0 = today();
         // hit / missed / away (24 Nov 2026); today is never "missed" while it's still being eaten
-        const st = (h, i, key) => aw[i] ? (tots[i] && tots[i].kcal != null ? aw[i] : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
+        const st = (h, i, key) => aw[i] ? (aw[i] === 'away' && tots[i] && tots[i].kcal != null ? 'away' : null) : !h ? null : h[key] ? 'hit' : dates[i] === td0 ? null : 'miss';
         var km = hits.map((h, i) => st(h, i, 'k')), pm = hits.map((h, i) => st(h, i, 'p'));
         hatch = dates.map((d, i) => !!tots[i] && (tots[i].partial || d === today()));
         xl = i => dShort(dates[i]); tip = i => tipDay(dates[i], tots[i]);
@@ -4779,7 +4912,7 @@ const WT = {
     render(b, inst) {
       const R = inst.cfg.range || 182, T = targets(), td = today();
       const gymD = new Set(), cardD = new Set(); for (const w of allWorkouts()) { const g = wGroup(w); if (g !== 'light') (g === 'gym' ? gymD : cardD).add(w.date); }
-      b.innerHTML = '<div class="cal" data-cal></div><div class="row between" style="flex-wrap:wrap;gap:4px 10px"><span class="cap" data-sum>' + (asOf() ? '00 Nov selected ' + backBtn() + ' · ' : '') + '000 of 000 days logged · 000 floor hit · 000 gym · 000 cardio</span><span class="pl"><span class="sw" style="background:var(--cat-food)"></span>floor hit <span class="sw" style="background:var(--food-dim)"></span>logged <span class="sw" style="background:repeating-linear-gradient(45deg,var(--food-dim) 0 2px,transparent 2px 4px)"></span>partial <span class="sw" style="background:var(--cat-train);border-radius:50%"></span>gym <span class="sw" style="background:var(--cardio);border-radius:50%"></span>cardio <span class="sw" style="background:var(--supp);border-radius:50%"></span>supplements <span class="sw" style="background:var(--s3);outline:1.25px solid var(--away);outline-offset:-1.25px"></span>away <span class="sw" style="background:var(--s3);outline:1.25px dashed var(--occ);outline-offset:-1.25px"></span>occasion</span></div>';
+      b.innerHTML = '<div class="cal" data-cal></div><div class="row between" style="flex-wrap:wrap;gap:4px 10px"><span class="cap" data-sum>' + (asOf() ? '00 Nov selected ' + backBtn() + ' · ' : '') + '000 of 000 days logged · 000 floor hit · 000 gym · 000 cardio</span><span class="pl"><span class="sw" style="background:var(--cat-food)"></span>floor hit <span class="sw" style="background:var(--food-dim)"></span>logged <span class="sw" style="background:repeating-linear-gradient(45deg,var(--food-dim) 0 2px,transparent 2px 4px)"></span>partial <span class="sw" style="background:var(--cat-train);border-radius:50%"></span>gym <span class="sw" style="background:var(--cardio);border-radius:50%"></span>cardio <span class="sw" style="background:var(--supp);border-radius:50%"></span>supplements <span class="sw" style="background:var(--s3);outline:1.25px solid var(--away);outline-offset:-1.25px"></span>away <span class="sw" style="background:var(--s3);outline:1.25px dashed var(--exc);outline-offset:-1.25px;background:color-mix(in srgb,var(--exc) 45%,var(--s3))"></span>exception</span></div>';
       const cal = b.querySelector('[data-cal]');   // (the summary placeholder above carries the ↩ Today button too: the grid is sized from that row's measured height)
       /* Square cells that use the box (14 Nov 2026). First they stretched to fill it and Sam didn't like the
          squashed look: "keep them as squares… stack them". So the range is cut into 1 to 4 bands of weeks stacked
@@ -4795,7 +4928,7 @@ const WT = {
       const start = addDays(monday(weekEnd(weeks)), -7 * (weeks - 1));   // ends this week unless the selected day is older than the grid
       cal.style.setProperty('--cz', sz + 'px'); cal.style.gap = bandGap + 'px'; cal.classList.toggle('tiny', sz < 10);
       const bandEls = Array.from({length: bands}, () => { const g = document.createElement('div'); g.className = 'cal-band'; cal.append(g); return g; });
-      let logged = 0, hit = 0, sess = 0, card = 0, days = 0, away = 0, occ = 0, suppAll = 0; const SL = suppList(); let frag = null;
+      let logged = 0, hit = 0, sess = 0, card = 0, days = 0, away = 0, exc = 0, suppAll = 0; const SL = suppList(); let frag = null;
       const mon = s => s.slice(0, 7);
       for (let w = 0; w < weeks; w++) {
         frag = bandEls[Math.floor(w / wpb)]; const w0 = w % wpb === 0;
@@ -4813,12 +4946,12 @@ const WT = {
           if (d > td) c.classList.add('future');
           else {
             days++;
-            if (t && !t.void && t.kcal != null) {
+            if (isExc(d)) { c.classList.add('exc'); exc++; days--; }   // an exception: tinted whether or not food was logged, and left out of the counts
+            else if (t && !t.void && t.kcal != null) {
               if (t.partial) c.classList.add('l1');
               else if (dayHit(d, t)?.p) { c.classList.add('l3'); hit++; logged++; }   // against that day's floor (was today's)
               else { c.classList.add('l2'); logged++; }
-            } else if (awayOn(d) && !isOcc(d)) { c.classList.add('away'); away++; }
-            if (isOcc(d)) { c.classList.add('occ'); occ++; }   // an occasion is outlined whether or not anything was logged
+            } else if (awayOn(d)) { c.classList.add('away'); away++; }
             if (gymD.has(d)) { c.classList.add('tr'); sess++; }
             if (cardD.has(d)) { c.classList.add('cd'); card++; }
             const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0;
@@ -4826,7 +4959,7 @@ const WT = {
             if (d === td) c.classList.add('today');
             if (d === S.sel && d !== td) c.classList.add('sel');
           }
-          c.title = dLong(d) + (t && t.kcal != null ? ' · ' + fmt(t.kcal) + ' kcal · ' + fmt(t.p) + ' g P' + (t.partial ? ' (partial)' : '') : awayOn(d) ? ' · ' + awayWord(d) : ' · not logged') + (isOcc(d) && t && t.kcal != null ? ' · occasion' : '') + (gymD.has(d) ? ' · gym' : '') + (cardD.has(d) ? ' · cardio' : '') + (d <= td ? '\nClick to show this day everywhere · double-click for its summary' : '') + (() => { const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0; return sk ? ` · supplements ${sk}/${SL.items.length}` : ''; })();
+          c.title = dLong(d) + (t && t.kcal != null ? ' · ' + fmt(t.kcal) + ' kcal · ' + fmt(t.p) + ' g P' + (t.partial ? ' (partial)' : '') : awayOn(d) ? ' · ' + awayWord(d) : ' · not logged') + (isExc(d) && t && t.kcal != null ? ' · exception, ' + esc(awayLabel(d)) + ': not counted' : '') + (gymD.has(d) ? ' · gym' : '') + (cardD.has(d) ? ' · cardio' : '') + (d <= td ? '\nClick to show this day everywhere · double-click for its summary' : '') + (() => { const sp = dayDoc(d)?.supps, sk = sp ? SL.items.filter(x => sp[x.id]).length : 0; return sk ? ` · supplements ${sk}/${SL.items.length}` : ''; })();
           frag.append(c);
         }
       }
@@ -4834,7 +4967,7 @@ const WT = {
       // it to pop up on the right, I just want to see it in the Today widget")
       cal.onclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) selectDay(c.dataset.d, false, inst.id); };
       cal.ondblclick = e => { const c = e.target.closest('i[data-d]'); if (c && c.dataset.d <= td) openDay(c.dataset.d); };
-      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}${occ ? ` · ${occ} occasion${occ === 1 ? '' : 's'}` : ''}` + (() => {
+      b.querySelector('[data-sum]').innerHTML = (asOf() ? `<b style="color:var(--accent)">${dShort(S.sel)}</b> selected ${backBtn()} · ` : '') + `<b style="color:var(--ink)">${logged}</b> of ${days} days logged · <b style="color:var(--ink)">${hit}</b> floor hit · <b style="color:var(--ink)">${sess}</b> gym · <b style="color:var(--ink)">${card}</b> cardio${away ? ` · ${away} away` : ''}${exc ? ` · ${exc} exception${exc === 1 ? '' : 's'}` : ''}` + (() => {
         const end = addDays(start, 7 * weeks - 1), ch = phaseLog().filter((x, i, L) => x.from && x.from > start && x.from <= end && i && (PHASES[L[i - 1].phase] ? L[i - 1].phase : 'recomp') !== (PHASES[x.phase] ? x.phase : 'recomp'));
         return ch.map(x => { const k = PHASES[x.phase] ? x.phase : 'recomp'; return ` · <span style="white-space:nowrap">${phSw(k)}${PHASES[k].label.toLowerCase()} from ${dShort(x.from)}</span>`; }).join('');
       })();
@@ -4945,6 +5078,37 @@ const WT = {
         ${T.ok ? `<div class="cap" data-fit="4">Protein ${fmt(T.protein)} g+ and ${fmt(Math.round(T.kcal * (1 - KCAL_BAND) / 10) * 10)}–${fmt(Math.round(T.kcal * (1 + KCAL_BAND) / 10) * 10)} kcal</div>` : ''}
         <div class="sk-dots" data-fit="3">${st.recent.map(x => `<i class="sk-${x.j}${x.d === today() ? ' td' : ''}" title="${esc(dLong(x.d))}: ${lab[x.j]}"></i>`).join('')}</div>
         <div class="sk-rows">${rows.map(([l, r, w], i) => `<div class="sk-row" data-fit="${5 + i}"><span class="muted">${l}</span><span><b>${r.cur}</b> ${u(r.cur, w)} <span class="dim">· best ${r.best}</span></span></div>`).join('')}</div></div>`;
+    }
+  },
+  /* STANDARDS (29 Dec 2026, Sam: "include this rationale into the logic of the dashboard itself. It would be nice to
+     know what standards I'm holding myself to, and the logic that's going in… this is a recurring thing"). One row per
+     standard: a dot, where you are, the standard. Click any row for the reasons (a sheet). Training rows are judged
+     at your real pace, not the plan's: a plan written for 5.6 sessions a week and trained at 3 halves every number. */
+  standards: {
+    title: 'Standards', cat: 'misc', desc: 'The standards you train and eat to, each against your last 28 days: sessions a week, how often each muscle is trained, weekly sets, big lifts on separate days, the deficit, protein, fat and carbs. Click a row for the reasons behind it.', def: [14, 11], min: [8, 6],
+    render(b) {
+      const R = stdRows();
+      b.innerHTML = `<div class="scroll">${R.groups.map(g => `<div class="std-h">${g.h}</div>${g.rows.map(r => `<button type="button" class="std" data-std="${r.k}" title="${esc(r.std)}"><i class="d" style="background:var(--${r.st || 'dim'})"></i><span>${r.lab}</span><span class="you">${r.you}</span><span class="sd">${r.sd}</span></button>`).join('')}`).join('')}
+        <div class="cap" style="margin-top:6px">${R.foot}</div></div>`;
+      b.querySelectorAll('[data-std]').forEach(x => x.onclick = () => openStandards(x.dataset.std));
+    }
+  },
+  /* Target and maintenance (29 Dec 2026): Sam swapped the Streaks widget for this. Big numbers first; the reasoning lines
+     drop out as it shrinks (data-fit), and at three rows tall it's the two numbers and the gap between them. */
+  energy: {
+    title: 'Calories', cat: 'food', desc: 'Today\'s calorie target beside your maintenance, measured from your own last 28 days (what you ate, corrected by how your weight moved), with the gap between them and what it means a week. The formula\'s estimate is shown for comparison.', def: [12, 4], min: [6, 3],
+    render(b, inst) {
+      const T = targets(), M = maintenance(), tiny = inst.h <= 3 && S.layoutMode !== 'stack', fs = tiny ? 26 : 32;
+      const gap = M.ok && T.ok ? M.maint - T.kcal : null, rate = gap != null ? -gap * 7 / 7700 : null;
+      const tT = T.ok ? `Today's target (${T.ph.label.toLowerCase()}): BMR ${fmt(T.bmr)} × ${T.mult} = ${fmt(T.tdee)}, ${T.ph.off ? signed(T.ph.off, 0) + ' for the phase' : 'no phase offset'}${T.adjust ? ', ' + signed(T.adjust, 0) + ' correction' : ''}` : '';
+      const tM = M.ok ? `Measured over ${dShort(M.from)} – ${dShort(M.end)}: ${fmt(M.intake)} kcal a day on ${M.food} complete days, weight ${signed(M.perWk, 2)} kg a week from ${M.wl} weigh-ins. ${fmt(M.intake)} − (${signed(M.perWk, 2)} × 7,700 ÷ 7) = ${fmt(M.maint)}.` : '';
+      b.innerHTML = `<div class="sk" data-fit-box${tiny ? ' style="justify-content:center"' : ''}>
+        <div class="row between" style="align-items:baseline;gap:12px;flex-wrap:nowrap">
+          <span data-en="t" title="${esc(tT)}"><span class="big" style="font-size:${fs}px">${T.ok ? fmt(T.kcal) : '–'}</span> <span class="muted">target</span></span>
+          <span data-en="m" title="${esc(tM || 'Not enough data yet')}"><span class="big" style="font-size:${fs}px">${M.ok ? fmt(M.maint) : '–'}</span> <span class="muted">maintenance</span></span></div>
+        <div class="cap" data-fit="3">${gap != null ? `${fmt(Math.abs(gap))} kcal ${gap >= 0 ? 'under' : 'over'} maintenance, about <b style="color:var(--ink)">${signed(rate, 2)} kg a week</b>` : `Maintenance needs 10 complete days and 6 weigh-ins over 2 weeks in the last 28 days (${M.food} and ${M.wl} so far)`}</div>
+        ${M.ok ? `<div class="cap" data-fit="4">Last 28 days: ${fmt(M.intake)} kcal a day, weight ${signed(M.perWk, 2)} kg a week (${M.food} days, ${M.wl} weigh-ins)</div>` : ''}
+        ${T.ok ? `<div class="cap" data-fit="5">Formula, for comparison: BMR × ${T.mult} = ${fmt(T.tdee)}</div>` : ''}</div>`;
     }
   },
   note: {
@@ -6234,7 +6398,7 @@ function openDay(date) {
   openSheet(dLong(date) + ' ' + parse(date).getFullYear(), b => {
     const d = dayDoc(date) || {}, t = dayTotals(date), T = targets(date), aw = awayOn(date), L = suppList(), tk = d.supps || {};
     const ws = d.workouts || [], body = d.body;
-    let h = `<div class="row" style="gap:8px;flex-wrap:wrap">${date === S.sel ? '' : '<button class="btn sm" data-go>Show this day on the dashboard</button>'}${aw ? `<span class="chip plan">${aw.kind === 'occasion' ? 'Occasion' : 'Away'}${aw.note ? ': ' + esc(aw.note) : ''}</span>` : ''}${t?.partial ? '<span class="chip warn">Partial</span>' : ''}</div>`;
+    let h = `<div class="row" style="gap:8px;flex-wrap:wrap">${date === S.sel ? '' : '<button class="btn sm" data-go>Show this day on the dashboard</button>'}${aw ? `<span class="chip plan">${isExcR(aw) ? 'Exception' : 'Away'}${aw.note ? ': ' + esc(aw.note) : ''}</span>` : ''}${t?.partial ? '<span class="chip warn">Partial</span>' : ''}</div>`;
     h += '<div class="sec"><h5>Food</h5>';
     if (t && t.kcal != null) {
       h += `<div class="stats"><span><b>${fmt(t.kcal)}</b>${T.ok ? ' / ' + fmt(T.kcal) : ''} kcal</span><span style="color:var(--p)"><b>${fmt(t.p)}</b>${T.ok ? ' / ' + fmt(T.protein) : ''} g P</span><span><b>${fmt(t.c)}</b> C</span><span><b>${fmt(t.f)}</b> F</span></div>`;
@@ -6914,7 +7078,7 @@ function openHelp(tab = 'why') {
         <p><b>One day, every widget.</b> Click a day in Consistency, a bar in Intake, a point on the weight chart or a week in the Training log and every widget shows that day: Today (which takes the date as its title), Supplements, the food log, what you weighed, your composition and muscle levels as they stood, and in the Training plan the session you trained with the sets you hit. The day is marked in place on every chart; the charts only slide when the day is older than they can show. <b>↩ Today</b> in any widget, or the date in the top bar, brings everything back. Double-click a day in Consistency for its summary sheet. Only widgets whose content changed give a brief flicker of an outline, so you can see what moved.</p>
         <p><b>Editing the layout.</b> Widgets stay put until you press the pencil at the bottom right (or E). Then drag a widget anywhere to move it and a corner to resize it. <b>Fill screen</b> stretches the whole layout to fill what you can see at the current zoom, so zoom to taste first. <b>Presets</b> saves the canvas, zoom included, under a name (the layout you had when this arrived is saved as Default) and loads it back. <b>Undo</b> (Ctrl/⌘ Z) steps back through everything you changed; Done or Esc finishes.</p>
         <p><b>Targets and streaks.</b> A day is on target when protein reaches its floor and calories land within 10% of the calorie target, each judged against the targets you had that day. Intake outlines each bar that hit in green; the Streaks widget (add it from the widget palette, under Overview) counts days in a row on target, plus protein, food logging, gym weeks and weigh-in weeks. Away days don’t break a streak, today can only add to one, and a day not logged ends it.</p>
-        <p><b>Away and occasions.</b> Away is a trip (a magenta outline); an occasion is a day you choose not to track, like Christmas (a dashed light outline). Both stay out of targets, averages and streaks, and the bot keeps quiet on them. Tell the bot “away until the 28th” or “Christmas Eve and Christmas Day are occasions”, or send <code>/away</code> or <code>/occasion</code>; <code>/back</code> ends either.</p>
+        <p><b>Away and exceptions.</b> Away is a trip (a magenta outline). An exception is a day you choose not to track, against the trend on purpose, like Christmas: Intake leaves it as a gap with a dashed bracket (hover it to see what was logged), and Consistency tints it with a dashed outline. Both stay out of targets, averages and streaks, and the bot keeps quiet on them. Tell the bot “away until the 28th” or “Christmas Eve and Christmas Day are exceptions”, or send <code>/away</code> or <code>/exception</code>; <code>/back</code> ends either.</p>
         <p><b>Steps.</b> The weigh-in Shortcut also sends the last 7 days of steps from Apple Health. The Training log shows the average a day for each week on its right-hand scale; today’s count is “so far” until the next send and isn’t averaged.</p>
         <p><b>The lift demos.</b> The same body as the physique, moving. Each exercise is choreographed joint by joint on a simple skeleton from the start and end of a rep as it’s coached: the shoulder blades move with the arms, elbows and knees bend only the way they do, hands on a machine travel the machine’s arc. Every frame, that skeleton’s angles are copied onto the physique body’s own bones, with its hands and feet placed on the handles, seats and footplates. On every press the forearm points the way the weight travels, so hands, wrists and elbows stay stacked. Where an exercise has variations (squat or leg press, seated row grip width, pullover, pushdown and overhead extension standing or kneeling, the katana extension, cable curls, shrugs, crunches) the widget shows a toggle and remembers your pick. Drag the figure to turn it, scroll or pinch to zoom, double-click to reset, and use the slider at its top right to slow a rep down or speed it up; the working muscles swell and deepen in colour as they shorten. Click an exercise in the Training plan to open it here, and click a day on any chart to see that day everywhere; scrolling over the chart changes its time range. Red is the main mover, orange a strong helper, yellow a helper. The same Pause, Front, Side and Back controls apply.</p>
         <p><b>Muscle development.</b> The same body again, drawn flat from the front and the back like the muscle maps in strength apps, each muscle filled by its strength level. Tap a muscle for its level and the lifts behind it.</p>
