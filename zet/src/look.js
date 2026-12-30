@@ -20,8 +20,8 @@ export async function hear(env, id) {
   return String(out?.text || '').trim();
 }
 const un = s => String(s || '').replace(/&(#x?[0-9a-f]+|\w+);/gi, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' })[e] ?? (e[0] === '#' ? String.fromCodePoint(Math.min(0x10ffff, e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : +e.slice(1)) || 32) : m)).replace(/\s+/g, ' ').trim();
-const meta = (h, k) => { const m = h.match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]*>`, 'i')); return m ? un((m[0].match(/content=(["'])([\s\S]*?)\1/i) || [])[2]) : ''; };
-const get = (env, u, ms = 7000) => fetch(env.WEB_MOCK ? env.WEB_MOCK + encodeURIComponent(u) : u, { redirect: 'follow', signal: AbortSignal.timeout(ms), headers: { 'user-agent': 'Mozilla/5.0 (compatible; ZetBot/1.0; personal link reader)', 'accept-language': 'en-GB,en' } });
+export const meta = (h, k) => { const m = h.match(new RegExp(`<meta[^>]+(?:property|name)=["']${k}["'][^>]*>`, 'i')); return m ? un((m[0].match(/content=(["'])([\s\S]*?)\1/i) || [])[2]) : ''; };
+export const get = (env, u, ms = 7000) => fetch(env.WEB_MOCK ? env.WEB_MOCK + encodeURIComponent(u) : u, { redirect: 'follow', signal: AbortSignal.timeout(ms), headers: { 'user-agent': 'Mozilla/5.0 (compatible; ZetBot/1.0; personal link reader)', 'accept-language': 'en-GB,en' } });
 export const findUrl = t => { const m = String(t || '').match(/https?:\/\/[^\s<>"']+/); return m ? okUrl(m[0].replace(/^http:/, 'https:').replace(/[).,!?]+$/, '')) : null; };
 export async function readLink(env, url) {
   const out = { url, site: new URL(url).hostname.replace(/^(www|m)\./, ''), title: '', desc: '', words: '', pic: null, thin: false };

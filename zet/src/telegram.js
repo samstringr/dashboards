@@ -1,8 +1,10 @@
 /* Zet · telegram.js: the conversation. Only Sam's own Telegram account is ever answered. */
-import { cut, esc, local, nice, text, today, uid, webhookSecret } from './util.js';
+import { cut, esc, local, nice, text, uid, webhookSecret } from './util.js';
 import { getItem, getKV, getPic, listItems, logError, putItem, putPic, setKV } from './store.js';
 import { findUrl, hear, picture, readLink } from './look.js';
 import { finish, LISTS, remember, think } from './think.js';
+import { day, dayHTML, dayKeys, tapDay } from './day.js';
+import { hunt, wish } from './shop.js';
 
 export async function tg(env, method, body) {
   const r = await fetch(`${env.TELEGRAM_API || 'https://api.telegram.org'}/bot${env.TELEGRAM_TOKEN}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -37,45 +39,47 @@ async function message(env, m) {
 /* read the link, think, answer. Also used by the clock to pick up anything that failed the first time */
 export async function settle(env, it, pics) {
   pics ||= it.pic ? [await getPic(env, it.pic)].filter(Boolean) : []; let link = null; if (it.url) { link = await readLink(env, it.url); if (link.pic && !it.pic) { it.pic = it.id; await putPic(env, it.id, link.pic); } }
-  await putItem(env, { ...it, tries: (it.tries || 0) + 1 }); await remember(env, 'Sam', it.raw || it.how); const r = await think(env, { item: it, said: it.raw, how: it.how, link, pics }); await remember(env, 'Zet', r.reply); await answer(env, r); return r;
+  await putItem(env, { ...it, tries: (it.tries || 0) + 1 }); await remember(env, 'Sam', it.raw || it.how); const r = await think(env, { item: it, said: it.raw, how: it.how, link, pics }); await remember(env, 'Zet', r.reply || 'Saved: ' + r.items.map(i => i.title).join(', ')); await answer(env, r); await hunts(env, r.items); return r;
 }
+/* shops and prices, once he's had his receipt. Anything cut short is picked up by the clock */
+const hunts = async (env, l) => { for (const i of l) if (i.hunt) await hunt(env, i.id).catch(e => logError(env, e, i.title)); };
 const card = it => `<b>${esc(it.title)}</b>  <i>${LISTS[it.list]}</i>${it.due ? `, ${esc(nice(it.due))}` : ''}${it.remind ? `\nReminder ${esc(nice(it.remind))}` : ''}${it.event ? `\nFor your calendar: ${esc(nice(it.event.start))}${it.event.l ? ', ' + esc(it.event.l) : ''}` : ''}`;
-const rows = it => { const out = (it.ask?.options || []).map((o, i) => [{ text: o, callback_data: `o:${it.id}:${i}` }]), last = []; if (it.read) last.push({ text: 'Read it', callback_data: 'r:' + it.id }); if (it.links?.[0]) last.push({ text: 'Open', url: it.links[0].u }); last.push({ text: 'Not this', callback_data: 'x:' + it.id }); return [...out, last]; };
+/* what goes under a receipt: the pieces of a look to tap onto the wish list, or the choices when he's needed */
+const rows = it => { if (it.list === 'look' && !it.ask) return [...(it.pieces || []).map((p, i) => [{ text: `${p.want ? '✓' : '+'} ${cut(p.n, 40)}`, callback_data: `w:${it.id}:${i}` }]), [{ text: 'Not this', callback_data: 'x:' + it.id }]]; const out = (it.ask?.options || []).map((o, i) => [{ text: o, callback_data: `o:${it.id}:${i}` }]), last = []; if (it.read) last.push({ text: 'Read it', callback_data: 'r:' + it.id }); last.push({ text: 'Not this', callback_data: 'x:' + it.id }); return [...out, last]; };
+const lookText = it => `<b>Look saved</b>\n${(it.pieces || []).map((p, i) => `${i + 1}. ${esc(p.n)}${p.sure === 'similar' ? '' : p.brand && !p.n.includes(p.brand) ? ', ' + esc(p.brand) : ''}`).join('\n')}${it.pieces?.length ? '\n\nTap what you want on your wish list. Shops and prices will be in Zettel.' : ''}`;
+/* a receipt, nothing more: what arrived and where it went */
 async function answer(env, r) {
-  const a = r.items, one = a.length === 1; await send(env, esc(r.reply) + (a.length ? '\n\n' + a.map(card).join('\n\n') : '') + (one && a[0].ask ? `\n\n${esc(a[0].ask.q)}` : ''), one ? keys(rows(a[0])) : {});
-  if (!one) for (const it of a) if (it.ask) await send(env, `<b>${esc(it.title)}</b>\n${esc(it.ask.q)}`, keys(rows(it)));
+  const a = r.items, looks = a.filter(i => i.list === 'look' && !i.ask), rest = a.filter(i => !looks.includes(i)), one = rest.length === 1; for (const it of looks) await send(env, lookText(it), keys(rows(it))); if (!rest.length && !r.reply) return;
+  await send(env, [r.reply && esc(r.reply), rest.length && (r.reply ? '' : 'Saved.\n') + rest.map(card).join('\n'), one && rest[0].ask && esc(rest[0].ask.q)].filter(Boolean).join('\n\n'), one ? keys(rows(rest[0])) : {});
+  if (!one) for (const it of rest) if (it.ask) await send(env, `<b>${esc(it.title)}</b>\n${esc(it.ask.q)}`, keys(rows(it)));
 }
 async function tapped(env, q) {
+  if (/^t:/.test(q.data || '')) { await tg(env, 'answerCallbackQuery', { callback_query_id: q.id }); const [, id, n] = q.data.split(':'), d = await tapDay(env, id, +n, finish); if (!d) return send(env, 'That list is an old one. Send /today for a fresh one.'); return tg(env, 'editMessageText', { chat_id: me(env), message_id: q.message?.message_id, text: dayHTML(d), parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...keys(dayKeys(d)) }); }
   await tg(env, 'answerCallbackQuery', { callback_query_id: q.id }); const [a, id, n] = String(q.data || '').split(':'), it = await getItem(env, id); if (!it) return send(env, 'I can’t find that one any more.');
   const strip = () => tg(env, 'editMessageReplyMarkup', { chat_id: me(env), message_id: q.message?.message_id, reply_markup: { inline_keyboard: [] } });
+  if (a === 'w') { const r = await wish(env, it, +n); return tg(env, 'editMessageReplyMarkup', { chat_id: me(env), message_id: q.message?.message_id, reply_markup: { inline_keyboard: rows(r.it) } }); }
   if (a === 'r') { if (it.state === 'new') await putItem(env, { ...it, state: 'kept' }); return send(env, `<b>${esc(it.title)}</b>\n\n${esc(it.read || it.sum)}${(it.links || []).map(l => `\n\n<a href="${esc(l.u).replace(/"/g, '&quot;')}">${esc(l.t)}</a>`).join('')}`); }
   if (a === 'x') { await strip(); await finish(env, it, 'gone'); return send(env, `Dropped “${esc(it.title)}”.`, keys([[{ text: 'Undo', callback_data: 'u:' + id }]])); }
   if (a === 'u') { await strip(); await putItem(env, { ...it, state: it.ask ? 'wait' : 'kept', ended: null }); return send(env, 'It’s back.'); }
   if (a === 'd') { await strip(); const f = await finish(env, it); return send(env, f.state === 'done' ? `Done: ${esc(it.title)}.` : `Done. I’ll bring it up again ${esc(nice(f.due))}.`); }
   if (a === 'o') { const c = it.ask?.options?.[+n]; if (!c) return send(env, 'That one’s already settled.'); await strip(); return choose(env, it, c); }
 }
-export async function choose(env, it, c, quiet) { if (!quiet) await typing(env); const r = await think(env, { item: it, choice: c }); await remember(env, 'Sam', `${it.title}: ${c}`); await remember(env, 'Zet', r.reply); if (!quiet) await answer(env, r); return r; }
+export async function choose(env, it, c, quiet) { if (!quiet) await typing(env); const pic = it.pic && await getPic(env, it.pic), r = await think(env, { item: it, choice: c, pics: pic ? [pic] : [] }); await remember(env, 'Sam', `${it.title}: ${c}`); await remember(env, 'Zet', r.reply || 'Done: ' + it.title); if (!quiet) { await answer(env, r); await hunts(env, r.items); } return r; }
 
 /* what matters today, put together without spending anything on Claude */
-export async function dayText(env) {
-  const ctx = (await getKV(env, 'context')) || {}, td = today(), items = await listItems(env, { states: ['wait', 'new', 'kept'] }), now = [], quick = [], soon = [];
-  for (const p of ctx.projects || []) if (p.on) for (const s of p.steps || []) { if (s.due && s.due <= td) now.push(s.t + (s.due < td ? ' (late)' : '')); else if (s.mins && s.mins <= 5) quick.push(s.t); else if (s.due && s.due <= addDay(td, 3)) soon.push(`${s.t}, ${nice(s.due)}`); }
-  for (const i of items) { if (!['todo', 'buy', 'event'].includes(i.list)) continue; if (i.urgent || i.due && i.due <= td) now.push(i.title); else if (i.mins && i.mins <= 5) quick.push(i.title); else if (i.due && i.due <= addDay(td, 3)) soon.push(`${i.title}, ${nice(i.due)}`); }
-  for (const m of ctx.email || []) now.push('Email: ' + m); const ev = (ctx.events || []).filter(e => String(e.s).slice(0, 10) === td).map(e => `${String(e.s).slice(11, 16) || 'All day'} ${e.t}`), wait = items.filter(i => i.state === 'wait').length, read = items.filter(i => i.state === 'new').length;
-  const part = (h, l) => l.length ? `<b>${h}</b>\n${l.slice(0, 6).map(x => '• ' + esc(x)).join('\n')}` : ''; const s = [part('Now', now), part('Today', ev), part('Quick wins, five minutes or less', quick), part('Next few days', soon), wait || read ? `${[wait && `${wait} waiting for your say`, read && `${read} to read`].filter(Boolean).join(', ')}.` : ''].filter(Boolean).join('\n\n');
-  return s + (s && ctx.at && Date.now() - ctx.at > 2 * 864e5 ? `\n\n<i>Email and calendar are as of ${esc(nice(local(new Date(ctx.at))))}. Open Zettel to refresh them.</i>` : '');
-}
-const addDay = (s, n) => new Date(Date.parse(s + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
-const HELP = `Send me anything: a thought, a link, a reel, a voice note, a picture. I’ll work out what it is, take it a step further and keep it in Zettel.\n\nReels: Instagram shows me very little, so add a few words about what caught your eye, or send the saved video itself.\n\n/today what matters now\n/buy shopping\n/wish wish list\n/read things to read\n/waiting what needs your say`;
+export const dayText = async env => dayHTML(await day(env));
+const sendDay = async (env, hi, none) => { const d = await day(env), t = dayHTML(d); if (!t) return none && send(env, none); return send(env, (hi ? hi + '\n\n' : '') + t, dayKeys(d).length ? keys(dayKeys(d)) : {}); };
+const HELP = `Send me anything: a thought, a link, a reel, a voice note, a picture. I’ll confirm it arrived, and the summary waits in Zettel. Outfit pictures come back as a list of pieces you can tap onto your wish list.\n\nReels: Instagram shows me very little, so add a few words about what caught your eye, or send the saved video itself.\n\n/today a list you can tick\n/buy shopping\n/wish wish list\n/read things to read\n/waiting what needs your say`;
 async function command(env, c) {
   const k = c.slice(1).split(/[\s@]/)[0].toLowerCase(), by = async (f, h, none) => { const l = (await listItems(env, { states: ['wait', 'new', 'kept'] })).filter(f).slice(0, 12); if (!l.length) return send(env, none); return send(env, `<b>${h}</b>\n${l.map(i => `• ${esc(i.title)}${i.due ? ', ' + esc(nice(i.due)) : ''}`).join('\n')}`, keys(l.slice(0, 8).map(i => [{ text: cut((k === 'buy' ? 'Got it: ' : '') + i.title, 40), callback_data: (k === 'buy' ? 'd:' : 'r:') + i.id }]))); };
-  if (k === 'today') return send(env, (await dayText(env)) || 'Nothing presses today.'); if (k === 'buy') return by(i => i.list === 'buy', 'Shopping', 'Nothing to buy.'); if (k === 'wish') return by(i => i.list === 'want', 'Wish list', 'The wish list is empty.'); if (k === 'read') return by(i => i.state === 'new' || i.list === 'learn', 'To read', 'Nothing to read.'); if (k === 'waiting') { const l = await listItems(env, { states: ['wait'] }); if (!l.length) return send(env, 'Nothing is waiting for you.'); for (const i of l.slice(0, 6)) await send(env, `<b>${esc(i.title)}</b>\n${esc(i.sum || '')}\n\n${esc(i.ask?.q || '')}`, keys(rows(i))); return; }
+  if (k === 'today') return sendDay(env, '', 'Nothing presses today.'); if (k === 'buy') return by(i => i.list === 'buy', 'Shopping', 'Nothing to buy.'); if (k === 'wish') return by(i => i.list === 'want', 'Wish list', 'The wish list is empty.'); if (k === 'read') return by(i => i.state === 'new' || i.list === 'learn', 'To read', 'Nothing to read.'); if (k === 'waiting') { const l = await listItems(env, { states: ['wait'] }); if (!l.length) return send(env, 'Nothing is waiting for you.'); for (const i of l.slice(0, 6)) await send(env, `<b>${esc(i.title)}</b>\n${esc(i.sum || '')}\n\n${esc(i.ask?.q || '')}`, keys(rows(i))); return; }
   return send(env, HELP);
 }
 /* every ten minutes: reminders that are due, anything that failed to be thought about, and one morning note if there's something in it */
 export async function clock(env, now = new Date()) {
   const t = local(now); for (const i of await listItems(env, { states: ['wait', 'new', 'kept'] })) if (i.remind && i.remind <= t) { await putItem(env, { ...i, remind: null }); await send(env, `Reminder: <b>${esc(i.title)}</b>${i.sum ? '\n' + esc(i.sum) : ''}`, keys([[{ text: 'Done', callback_data: 'd:' + i.id }, ...(i.links?.[0] ? [{ text: 'Open', url: i.links[0].u }] : [])]])); }
   for (const i of (await listItems(env, { states: ['raw'] })).slice(-3)) if (Date.now() - i.updated > (env.TEST_MODE ? 0 : 3 * 60000) && (i.tries || 0) < 4) await settle(env, i).catch(e => logError(env, e, i.raw));
-  if (t.slice(11, 13) === '08' && (await getKV(env, 'morning')) !== t.slice(0, 10)) { await setKV(env, 'morning', t.slice(0, 10)); const s = await dayText(env); if (s) await send(env, 'Morning, Sam.\n\n' + s); }
-  await env.DB.prepare('DELETE FROM seen WHERE at < ?').bind(Date.now() - 3 * 864e5).run();
+  if (t.slice(11, 13) === '08' && (await getKV(env, 'morning')) !== t.slice(0, 10)) { await setKV(env, 'morning', t.slice(0, 10)); await sendDay(env, 'Morning, Sam.'); }
+  for (const i of (await listItems(env, { states: ['new', 'kept'] })).filter(i => i.hunt && (i.hunts || 0) < 3 && Date.now() - i.updated > (env.TEST_MODE ? 0 : 3 * 60000)).slice(0, 2)) await hunt(env, i.id).catch(e => logError(env, e, i.title));
+  await env.DB.prepare("DELETE FROM kv WHERE k LIKE 'day:%' AND updated < ?").bind(Date.now() - 3 * 864e5).run(); await env.DB.prepare('DELETE FROM seen WHERE at < ?').bind(Date.now() - 3 * 864e5).run();
 }
