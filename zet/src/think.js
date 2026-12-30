@@ -37,7 +37,7 @@ todo = something he has to do. Set due only if he gave or clearly implied a date
 event = something with a date and place. Fill event if the date and time are certain; it goes into his calendar without asking.
 project: the one it genuinely helps, archived ones included. Clothes and looks belong to his wardrobe or style project if he has one.
 
-EVERY THING HE MENTIONS IS KEPT. One message often holds several: a thing to buy, a thing he wants and a question. Each gets its own item, even when another part of the message only changes something already listed. Never say you've added something without returning it as an item. A picture always becomes an item.
+EVERY THING HE MENTIONS IS KEPT. One message often holds several: a thing to buy, a thing he wants and a question. Each gets its own item, even when another part of the message only changes something already listed. Never say you've added something without returning it as an item. The lists above are the only record: LAST FEW MESSAGES may say something was added when it wasn't, so if it isn't on a list, return it now. A picture always becomes an item.
 
 DO IT OR ASK
 Just do it: filing, attaching to a project, reminders he asked for, dates that are certain, research. Ask only when his answer changes what happens next. ask.q is one short question and options are two or three short things you will then do, written as his choice ("Find a cheaper pair", "Keep for spring"). Never ask permission to file something. You can't buy, book, send or post: prepare it so he can finish in one tap, with the link.
@@ -83,7 +83,7 @@ export async function think(env, o) {
   let changed = 0; for (const c of Array.isArray(r.changes) ? r.changes.slice(0, 20) : []) { const it = c?.id && c.id !== src?.id && await getItem(env, String(c.id)); if (!it) continue; changed++; if (c.done) await finish(env, it); else if (c.drop) await finish(env, it, 'gone'); else if (c.set) await putItem(env, { ...clean({ ...c.set }, it, projects), state: it.state, ask: it.ask || null }); }
   for (const c of Array.isArray(r.steps) ? r.steps.slice(0, 10) : []) if (ctx.projects.find(p => p.id === c?.p)?.steps.some(s => s.id === c.s)) { changed++; await tick(env, { p: c.p, s: c.s }); }
   if (!out.length && src?.state === 'raw') {   // a picture is never just chat: on 30 Dec 2026 an outfit he sent was answered and then lost
-    if (src.pic && !changed) out.push(await putItem(env, { ...src, list: 'idea', title: cut(src.raw || 'A picture you sent', 80), state: 'wait', ask: { q: 'What’s this for?', options: ['Outfit inspiration', 'I want to buy this', 'Just keep it'] } })); else await putItem(env, { ...src, state: 'gone', chat: true });
+    if (src.pic && !changed) out.push(await putItem(env, { ...src, list: 'idea', title: cut(src.raw || 'A picture you sent', 80), state: 'wait', ask: { q: 'What’s this for?', options: ['Outfit inspiration', 'I want to buy this', 'Just keep it'] } })); else if (!changed && !String(r.reply || '').trim() && src.raw) out.push(await putItem(env, { ...src, list: 'idea', title: cut(src.raw, 80), state: 'wait', ask: { q: 'Where should this go?', options: ['Something to pick up', 'Something to do', 'Just keep it'] } })); /* nothing said and nothing saved means it was missed, not that it was chat */ else await putItem(env, { ...src, state: 'gone', chat: true });
   }
   return { items: out, changed, reply: cut(r.reply || (out.length ? '' : changed ? 'Done.' : 'Noted.'), 900) };
 }
