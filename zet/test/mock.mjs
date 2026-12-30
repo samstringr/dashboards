@@ -6,6 +6,7 @@ function reply(b) {
   if (/You find clothes/.test(b.system)) return { pieces: [{ i: 0, sure: 'exact', n: 'Wool overcoat, Maker', links: [{ t: 'Maker coat', p: '£300', u: 'https://shop.example/coat', x: true }, { t: 'x', u: 'http://no' }] }, { i: 1, sure: 'similar', n: 'ignored', links: [{ t: 'Trousers', u: 'https://shop.example/t' }] }] };
   if (/outfit inspiration/i.test(t)) return { items: [{ list: 'look', title: 'Long black coat', sum: 'All black, long coat.', tags: ['all black'], project: 'wardrobe', pieces: [{ n: 'Black overcoat', sure: 'similar', box: [0.1, 0.2, 0.6, 0.9] }, { n: 'Wide trousers', d: 'wool' }] }], reply: '' };
   if (/magnesium/.test(t)) return { items: [{ list: 'buy', title: 'Magnesium' }], changes: [], reply: '' };
+  if (/false claim/.test(t)) return { items: [], reply: 'Added it to your shopping list.' };
   if (/slips through/.test(t)) return { items: [], reply: '' };
   if (/mystery/.test(t)) return { items: [], reply: 'Nice coat. Does it fall below the knee?' };
   if (/did the late thing/.test(t)) return { items: [], steps: [{ p: 'wardrobe', s: 's1' }, { p: 'wardrobe', s: 'nope' }] };
