@@ -70,6 +70,8 @@ const claudeReply = (body) => {
   else if (/tuna/i.test(txt)) out = { intent: 'food', food: { date: '2026-11-02', items: [{ name: 'Tuna', qty: 204, unit: 'g', kcal: 1, p: 1, c: 0, f: 0, libId: 'tuna', estimated: false, research: false }, { name: 'Heinz Light mayo', qty: 60, unit: 'g', kcal: 0, p: 0, c: 0, f: 0, libId: 'heinzlight', estimated: false, research: false }] } };
   else if (/driving range|golf/i.test(txt)) out = { intent: 'workout', workout: { date: td, kind: 'golf', label: 'Golf: driving range', minutes: 120, note: 'Irons' } };
   else if (/standard cardio/i.test(txt)) out = { intent: 'workout', workout: { date: td, kind: 'walk', label: 'Incline walk on the treadmill', minutes: 21, usual: true } };
+  // 31 Dec 2026: the template numbers its lines; a parse that keeps the number in the name
+  else if (/^WORKOUT NUMBERED/m.test(txt)) out = { intent: 'workout', workout: { date: td, kind: 'gym', label: 'C · Day C', planCode: 'C', exercises: [{ name: '1. Made-up squat', sets: [{ kg: 50, reps: 10 }, { kg: 50, reps: 9 }] }] } };
   else if (/^WORKOUT SWAP/m.test(txt)) out = { intent: 'workout', workout: { date: '2026-11-02', kind: 'gym', label: 'Ps · Push', planCode: 'Ps', exercises: [{ name: 'Smith machine chest press', sets: [{ kg: 40, reps: 8 }, { kg: 40, reps: 7 }] }] } };
   else if (/^WORKOUT/m.test(txt)) out = { intent: 'workout', workout: { date: '2026-11-02', kind: 'gym', label: 'Ps · Push', planCode: 'Ps', exercises: [{ name: 'Flat DB press', sets: [{ kg: 30, reps: 12, rpe: 8 }, { kg: 30, reps: 10, rpe: 9 }] }, { name: 'Pec deck', sets: [{ kg: 45, reps: 13 }] }] } };
   else if (/kg/.test(txt) && /%/.test(txt)) out = { intent: 'weight', weight: { date: '2026-11-02', weight_kg: 72.4, bf_pct: 16.8 } };

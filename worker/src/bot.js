@@ -299,7 +299,8 @@ export async function handleParsed(env, ctx, r, pending) {
     if (w.usual && uc && w.kind !== 'gym') Object.assign(w, { kind: uc.kind || 'walk', label: uc.label, note: uc.note || w.note });
     const kind = ['gym', 'football', 'run', 'swim', 'cycle', 'walk', 'golf', 'other'].includes(w.kind) ? w.kind : 'other';   // golf: 23 Nov 2026, light activity (see coach.js LIGHT)
     const planS = ctx.plan?.sessions.find(s => s.code === w.planCode);
-    const ex = (w.exercises || []).map(e => ({ n: String(e.name || '').slice(0, 80), sets: (e.sets || []).filter(s => s.kg != null || s.reps != null).map(s => { const o = { kg: s.kg ?? null, r: s.reps ?? null }; if (s.rpe != null) o.rpe = s.rpe; return o; }) })).filter(e => e.n && e.sets.length);
+    // the template numbers its lines (31 Dec 2026): a "1. " the parser kept is not part of the exercise's name
+    const ex = (w.exercises || []).map(e => ({ n: String(e.name || '').replace(/^\s*\d+[.)]\s*/, '').slice(0, 80), sets: (e.sets || []).filter(s => s.kg != null || s.reps != null).map(s => { const o = { kg: s.kg ?? null, r: s.reps ?? null }; if (s.rpe != null) o.rpe = s.rpe; return o; }) })).filter(e => e.n && e.sets.length);
     const rec = { id: uid(), kind, label: String(w.label || (planS ? planS.code + ' · ' + planS.name : kind)).slice(0, 80), ...(planS ? { planCode: planS.code } : {}),
       ...(w.minutes ? { min: +w.minutes } : {}), ...(w.distance_km ? { km: +w.distance_km } : {}), ...(ex.length ? { ex } : {}),
       // 27 Nov 2026: what the intensity is worked out from (model.js cardioIntensity)
@@ -468,9 +469,11 @@ export async function sendWorkout(env, code) {
   const aimTxt = a => String(a).replace(/ · rest 3′$/, '').replace(/×/g, ' × ').replace(/^↑ /, '⬆ ').replace(/^↓ /, '⬇ ');
   const heavy = s.ex.map((e, i) => restMin(e) >= 3 ? i + 1 : 0).filter(Boolean), sets = s.ex.reduce((a, e) => a + (+e.sets || 0), 0);
   const restTxt = heavy.length && heavy.length < s.ex.length ? `rest 3′ on ${heavy.length === 1 ? 'lift ' + heavy[0] : 'lifts ' + heavy.slice(0, -1).join(', ') + ' and ' + heavy[heavy.length - 1]}, 2′ the rest` : `rest ${restMin(s.ex[0])}′`;
-  const list = rows.map(({ e, aim }, i) => `${i + 1}. ${esc(shortName(e.n))} — ${aim ? `<b>${esc(aimTxt(aim))}</b>` : `<i>${esc(/^calibrate|^$/i.test(e.opener || '') || String(e.opener).length > 22 ? 'find a load' : e.opener)}</i>`}`);
+  /* 31 Dec 2026 (Sam: "just tell me how many sets it is… lat pulldown 2 at 62.5 × 6 to 8"): the set count goes on
+     the line, before today's target; the template's lines carry the same numbers, so each one points back here. */
+  const list = rows.map(({ e, aim }, i) => `${i + 1}. ${esc(shortName(e.n))} — ${+e.sets || 1} ${(+e.sets || 1) === 1 ? 'set' : 'sets'} · ${aim ? `<b>${esc(aimTxt(aim))}</b>` : `<i>${esc(/^calibrate|^$/i.test(e.opener || '') || String(e.opener).length > 22 ? 'find a load' : e.opener)}</i>`}`);
   const det = rows.map(({ e, lp }, i) => `${i + 1} · ${e.sets}×${esc(String(e.reps).replace('-', '–'))} · ${restMin(e)}′ · ${lp ? 'last ' + esc(setsShort(lp.sets)) : esc(e.opener || 'new')}`);
-  const tpl = ['WORKOUT ' + s.code, ...s.ex.map(e => e.n + ': ')].join('\n');
+  const tpl = ['WORKOUT ' + s.code, ...s.ex.map((e, i) => `${i + 1}. ${e.n}: `)].join('\n');
   await send(env, `🏋️ <b>${esc(s.code)} · ${esc(s.name)}</b>${ps.deload ? ' · 🔵 <b>deload</b>' : ''}\n<i>Session ${ps.nextNo}${ctx.plan.length ? ' of ' + ctx.plan.length : ''} · ${s.ex.length} lifts · ${sets} sets · ${restTxt}</i>`
     + (ps.deload ? '\n<b>Deload:</b> 60% load, RPE 6, about half the sets' : '')
     + `\n\n${list.join('\n')}\n<blockquote expandable><b>Sets, rest and last time</b>\n${det.join('\n')}\nLeave a line empty in the template to skip that lift.</blockquote>`
