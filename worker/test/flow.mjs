@@ -96,7 +96,7 @@ await tgSend({ text: '/workout' });
 m = await lastMsg();
 check('/workout: the session rest one-liner, without its why', /\n⏱ Rest 3′ on the presses and rows, 2′ on the rest\.\n/.test(m.text) && !/Made-up why/.test(m.text), m.text.split('\n').slice(0, 2).join(' | '));
 check('/workout sends next session with copy block', /<pre>WORKOUT U/.test(m.text), m.text.split('\n')[0]);
-check('/workout (format B, 29 Dec 2026): one line per lift with a target, details folded, a template of names and colons only', /\n1\. [^\n]+ — <(b|i)>/.test(m.text) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m.text) && /Copy, fill, send back/.test(m.text) && /<pre>WORKOUT U\n[^<]+: \n/.test(m.text) && !/<pre>[^<]*\(/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
+check('/workout (format B, 29 Dec 2026): one line per lift with a target, details folded, a template of names and colons only', /\n1\. [^\n]+ — \d sets? · <(b|i)>/.test(m.text) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m.text) && /Copy, fill, send back/.test(m.text) && /<pre>WORKOUT U\n[^<]+: \n/.test(m.text) && !/<pre>[^<]*\(/.test(m.text), m.text.replace(/\n/g, ' | ').slice(0, 400));
 // 24 Nov 2026: rest per lift on every row (3′ when the range starts at 6 or fewer, else 2′, unless the plan says)
 check('/workout: rest on every lift', s_rows(m.text).length > 0 && s_rows(m.text).every(r => / · rest [23]′<\/i>/.test(r) || /rest 3′<\/code>/.test(r)), s_rows(m.text).slice(0, 2).join(' | '));
 await reset();

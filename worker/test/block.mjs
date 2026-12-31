@@ -38,9 +38,13 @@ check('weekly review: within 8 sessions of the deload it says what the next meso
 // the last session logged was B (session 18), so the next would be C; restartAt from today starts again at A
 await reset(); await tgSend({ text: '/workout' }); m = (await msgs()).join('\n');
 check('without restartAt the rotation carries on: C after B', /<b>C · Day C<\/b>\n<i>Session 19 of 28/.test(m), m.slice(0, 200));
-check('workout (format B): one line per lift with the target in bold, details folded, the template last', /\n1\. Made-up squat — <b>[^<]+<\/b>/.test(m) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m) && /<pre>WORKOUT C\nMade-up squat: <\/pre>/.test(m), m.slice(0, 600));
+check('workout (format B): one line per lift with its sets and the target in bold, details folded, the numbered template last', /\n1\. Made-up squat — 2 sets · <b>[^<]+<\/b>/.test(m) && /<blockquote expandable><b>Sets, rest and last time<\/b>/.test(m) && /<pre>WORKOUT C\n1\. Made-up squat: <\/pre>/.test(m), m.slice(0, 600));
 await tool('put_config', { id: 'plan', doc: { ...plan, restartAt: td } });
 await reset(); await tgSend({ text: '/workout' }); m = (await msgs()).join('\n');
 check('restartAt today: the rotation starts again at the first day, the count carries on', /<b>A · Day A<\/b>\n<i>Session 19 of 28/.test(m), m.slice(0, 200));
+// 31 Dec 2026: a filled-in template comes back with its numbers; the stored exercise has its name without the number
+await reset(); await tgSend({ text: 'WORKOUT NUMBERED\n1. Made-up squat: 50x10, 50x9' }); await new Promise(r => setTimeout(r, 300));
+{ const day = (await tool('get_snapshot', {})).days.find(d => d.date === td), w = (day?.workouts || []).find(x => x.planCode === 'C' && x.date === td) || (day?.workouts || []).slice(-1)[0];
+  check('numbered template: "1. " is not kept in the exercise name', w && w.ex && w.ex[0] && w.ex[0].n === 'Made-up squat', JSON.stringify(w && w.ex).slice(0, 200)); }
 if (plan0) await tool('put_config', { id: 'plan', doc: plan0 });
 console.log(results.join('\n')); console.log(fails ? fails + ' FAILED' : 'ALL PASSED');
