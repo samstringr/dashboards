@@ -49,6 +49,21 @@ import { energyBalance, balanceLine } from '../src/weekly.js';
   check('weekly: one odd weigh-in can\'t swing the four-week trend', bs && bs.verdict === 'in' && Math.abs(bs.slope) < 0.125, JSON.stringify(bs && { slope: bs.slope, v: bs.verdict, n: bs.weighins }));
   check('weekly: weight falling on a recomp = a deficit, with its size and the target', bd.verdict === 'below' && !ld.good && /under maintenance/.test(ld.text) && /Aim for the full 2,600/.test(ld.text), ld.text);
 }
+// 2 Jan 2027: the weight rate comes from the trend weight. Made-up: 12 weeks at 2,000 kcal a day, weight falling 0.5 kg a
+// week with a ±0.4 kg wobble, a reading every 2-3 days -> maintenance 2,000 + 0.5 × 7,700 / 7 = 2,550. Then one heavy
+// reading (+1.6 kg) the day before the end: it may move the figure a little, not hundreds of kcal.
+import { trendLine } from '../src/weekly.js';
+{ const T0 = today(), D = n => addDaysU(T0, -n), wob = [0.3, -0.4, 0.1, 0.4, -0.2, -0.3, 0.2], days = [];
+  for (let n = 84; n >= 1; n--) days.push({ date: D(n), items: [{ kcal: 2000, p: 150 }], body: [0, 2, 5].includes(n % 7) ? { w: 80 + n * 0.5 / 7 + wob[n % 7] } : undefined });
+  const ctx = { settings: { phase: 'recomp' }, config: {}, days }, e0 = energyBalance(ctx, D(1));
+  const heavy = { ...ctx, days: days.map(d => d.date === D(2) ? { ...d, body: { w: 80 + 2 * 0.5 / 7 + 1.6 } } : d) }, e1 = energyBalance(heavy, D(1));
+  check('maintenance: from the trend weight, close to the made-up truth (2,550)', e0 && e0.how === 'trend' && Math.abs(e0.maint - 2550) < 120, JSON.stringify(e0 && { m: Math.round(e0.maint), s: e0.slope, how: e0.how }));
+  check('maintenance: one heavy reading moves it under 100 kcal', e1 && Math.abs(e1.maint - e0.maint) < 100, JSON.stringify(e1 && { before: Math.round(e0.maint), after: Math.round(e1.maint) }));
+  const cold = { ...ctx, days: days.slice(-28) }, ec = energyBalance(cold, D(1));
+  check('maintenance: without 4 weeks of readings before the window, the raw readings are used', ec && ec.how === 'raw' && trendLine(cold, D(28), D(1)) === null, JSON.stringify(ec && { how: ec.how }));
+  const away = { ...ctx, config: { away: { ranges: [{ from: D(10), to: D(8), note: 'Made-up trip' }] } }, days: days.map(d => d.date === D(6) ? { ...d, body: { w: 85 } } : d) }, ea = energyBalance(away, D(1));
+  check('maintenance: a reading 2 days after an away stretch is left out', ea && Math.abs(ea.maint - e0.maint) < 60, JSON.stringify(ea && { m: Math.round(ea.maint), e0: Math.round(e0.maint) }));
+}
 // double progression with sets to failure
 import { addLoadDue } from '../src/model.js';
 const pe9 = { reps: '8-12', rpe: 9 }, pe10 = { reps: '10-15', rpe: 10 };
@@ -173,8 +188,9 @@ import { phaseLifts } from '../src/weekly.js';
   const ctx = { settings: st, config: {}, days };
   const before = targets(ctx, D(5)), after = targets(ctx, D(1)), e0 = engineAt(st, D(5)), e1 = engineAt(st, D(1));
   // made-up: BMR 10*80 + 6.25*180 - 5*age + 5; recomp 1.5x, cut 1.6x - 300 - 200
-  const age = new Date(T0).getFullYear() - 1990 - (T0.slice(5) < '01-01' ? 1 : 0), bmr = 800 + 1125 - 5 * age + 5;
-  check('phase: a day before the cut keeps the maintenance target', before.kcal === Math.round(bmr * 1.5 / 10) * 10 && before.phase === 'recomp' && e0.since === null, JSON.stringify({ k: before.kcal, bmr }));
+  // age on the day judged, not today (2 Jan 2027: in the first days of a year, D(5) is still last year, a year younger)
+  const bmrOn = d => 800 + 1125 - 5 * (+d.slice(0, 4) - 1990) + 5, bmr = bmrOn(D(1));
+  check('phase: a day before the cut keeps the maintenance target', before.kcal === Math.round(bmrOn(D(5)) * 1.5 / 10) * 10 && before.phase === 'recomp' && e0.since === null, JSON.stringify({ k: before.kcal, bmr }));
   check('phase: a day in the cut gets the cut target, and its start date', after.kcal === Math.round((bmr * 1.6 - 500) / 10) * 10 && after.phase === 'cut' && e1.since === cutFrom, JSON.stringify({ k: after.kcal, s: e1.since }));
   check('phase: no history = the live settings for every day (as before)', targets({ ...ctx, settings: { ...st, phaseLog: undefined } }, D(20)).phase === 'cut');
   const eb = energyBalance(ctx, D(1)), bl = balanceLine({ eb, T: after });

@@ -29,23 +29,46 @@ const ZONE = { recomp: [-0.125, 0.25], gain: [0.125, 0.375], cut: [-0.6, -0.3] }
 
 /* Energy balance over the 28 days to `end` (27 Nov 2026, second version). The first compared two 7-day averages two
    weeks apart, and one high weigh-in standing alone in its week made a month that was really flat read as a large
-   deficit. Now: the trend is the median of the slopes between every pair
-   of weigh-ins in four weeks (Theil–Sen), which one odd reading can't swing, and it needs 6 weigh-ins spanning 14 days;
-   intake is the mean of the full, non-away days in the same four weeks (10 at least). Four weeks also matches the
-   dashboard's 4-week check in Targets. */
+   deficit. Then: the trend was the median of the slopes between every pair of weigh-ins in four weeks (Theil–Sen), and
+   it needs 6 weigh-ins spanning 14 days; intake is the mean of the full, non-away days in the same four weeks (10 at
+   least). Four weeks also matches the dashboard's 4-week check in Targets.
+   Third version (2 Jan 2027, Sam: the dashboard showed target and maintenance as the same number): Theil–Sen on
+   8-10 raw readings was still too jumpy. One heavy reading a few days after a holiday moved the dashboard's maintenance
+   by hundreds of kcal overnight. The slope now comes from the trend weight (The Hacker's Diet): kept weigh-ins as a daily
+   line, smoothed 10% a day, then Theil–Sen on that line. Simulated, it halves the spread (±160 kcal to ±90) with no bias,
+   given 4 weeks of readings before the window to settle; without them the raw readings are used, as before. Kept
+   weigh-ins: not on an away or exception day, nor in the 3 days after one (the coach had kept them all). Same method
+   and numbers as the dashboard's maintenance(): see the comment there. */
+const TREND_A = 0.1, TREND_WARM = 28, TREND_LEAD = 56;
+export function medianSlope(pts) {
+  const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const dx = pts[j][0] - pts[i][0]; if (dx) sl.push((pts[j][1] - pts[i][1]) / dx); }
+  if (!sl.length) return null; sl.sort((p, q) => p - q); const m = sl.length >> 1;
+  return sl.length % 2 ? sl[m] : (sl[m - 1] + sl[m]) / 2;
+}
+const keptWeighIn = (ctx, d) => !awayOn(ctx, d) && ![1, 2, 3].some(k => awayOn(ctx, addDays(d, -k)));
+export function trendLine(ctx, from, end) {
+  const wl = weighins(ctx.days).filter(x => x.w && x.date >= addDays(from, -TREND_LEAD) && x.date <= end && keptWeighIn(ctx, x.date)).sort((p, q) => p.date < q.date ? -1 : 1);
+  if (!wl.length || diffDays(wl[0].date, from) < TREND_WARM) return null;
+  const out = []; let t = null, i = 0;
+  for (let d = wl[0].date; d <= end; d = addDays(d, 1)) {
+    while (i + 1 < wl.length && wl[i + 1].date <= d) i++;
+    const a = wl[i], b = wl[i + 1], v = b ? a.w + (b.w - a.w) * diffDays(a.date, d) / diffDays(a.date, b.date) : a.w;
+    t = t == null ? v : t + TREND_A * (v - t);
+    if (d >= from) out.push({ date: d, t });
+  }
+  return out;
+}
 export function energyBalance(ctx, end) {
-  const from = addDays(end, -27), td = today(), wl = weighins(ctx.days).filter(x => x.w && x.date >= from && x.date <= end).sort((p, q) => p.date < q.date ? -1 : 1);
+  const from = addDays(end, -27), td = today(), wl = weighins(ctx.days).filter(x => x.w && x.date >= from && x.date <= end && keptWeighIn(ctx, x.date)).sort((p, q) => p.date < q.date ? -1 : 1);
   const food = ctx.days.filter(d => d.date >= from && d.date <= end && d.date < td && !awayOn(ctx, d.date)).map(d => dayTotals(d)).filter(t => t && t.kcal != null && !t.void && !t.partial);
   if (food.length < 10 || wl.length < 6 || diffDays(wl[0].date, wl[wl.length - 1].date) < 14) return null;
-  const sl = [];
-  for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dx = diffDays(wl[i].date, wl[j].date); if (dx) sl.push((wl[j].w - wl[i].w) / dx); }
-  sl.sort((p, q) => p - q);
-  const mid = sl.length >> 1, perDay = sl.length % 2 ? sl[mid] : (sl[mid - 1] + sl[mid]) / 2;
+  const tr = trendLine(ctx, from, end);
+  const perDay = tr ? medianSlope(tr.map(p => [diffDays(from, p.date), p.t])) : medianSlope(wl.map(x => [diffDays(from, x.date), x.w]));
   const E = engineAt(ctx.settings, end), intake = mean(food.map(t => t.kcal)), slope = perDay * 7, phase = ZONE[E.phase] ? E.phase : 'recomp', z = ZONE[phase];
   // a phase younger than three weeks isn't judged on its rate (29 Nov 2026): the four weeks are mostly the phase before
   // it, so a new cut would read as "not losing". Maintenance still stands: it's intake against the trend, whatever the plan.
   const early = E.since && diffDays(E.since, end) < 21;
-  return { intake, n: food.length, weighins: wl.length, slope, maint: intake - slope * 7700 / 7, phase, since: E.since, verdict: early ? 'early' : slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
+  return { intake, n: food.length, weighins: wl.length, slope, how: tr ? 'trend' : 'raw', maint: intake - slope * 7700 / 7, phase, since: E.since, verdict: early ? 'early' : slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
 }
 /* Lifts on a cut (29 Nov 2026, Sam: "make sure that I'm still progressing and not cutting too much so that the lifts are
    being sacrificed"). Each lift trained since the phase began against its last session before it (within 6 weeks), by
