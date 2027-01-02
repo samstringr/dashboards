@@ -202,4 +202,35 @@ import { phaseLifts } from '../src/weekly.js';
   const PL = phaseLifts({ days: ld }, cutFrom, T0);
   check('phase: lifts on the cut against their last session before it', PL.up.map(x => x.n).join() === 'Press' && PL.held.map(x => x.n).join() === 'Row' && PL.down.map(x => x.n).join() === 'Squat' && PL.deep.length === 1, JSON.stringify(PL));
 }
+// 2 Jan 2027: the loop that sets the target from the weight trend. Made-up person: 12 weeks of 2,400 kcal a day.
+import { loopDecision, withDecision, nextCheck, loopLine, lastChange } from '../src/loop.js';
+{ const T0 = today(), D = n => addDaysU(T0, -n);
+  const mk = ({ perWk = 0, kcal = 2400, adjust = 0, changed = 40, away, drop, skip = 0, log } = {}) => {
+    const days = []; for (let n = 84; n >= 1; n--) days.push({ date: D(n), items: n <= skip ? [] : [{ kcal, p: 160 }], body: n % 2 ? { w: 80 - n * perWk / 7 } : undefined, workouts: [] });
+    if (drop) for (const [n, kg] of [[45, 100], [9, 90], [3, 90]]) days.find(d => d.date === D(n)).workouts = ['Made-up press', 'Made-up row'].map(x => ({ kind: 'gym', ex: [{ n: x, sets: [{ kg, r: 8 }] }] }));
+    const settings = { height: 180, dob: '1990-06-15', sex: 'm', protPerKg: 2, protFloor: 0, phase: 'cut', mult: 1.5, adjust, loop: { auto: true, log: log || [] },
+      phaseLog: [{ from: null, phase: 'recomp', mult: 1.5, adjust: 0 }, { from: D(changed), phase: 'cut', mult: 1.5, adjust }] };
+    return { settings, config: { settings, away: { ranges: away ? [{ from: D(away[0]), to: D(away[1]) }] : [] } }, days };
+  };
+  const at = (o, goal) => { const c = mk(o), t = targets(c, T0).kcal; return mk({ ...o, adjust: (o.adjust || 0) + goal - t }); };   // a context whose target is `goal`
+  const flat = loopDecision(at({}, 2300), T0);
+  check('loop: flat weight on a cut = cut, by 200 at most', flat.kind === 'cut' && flat.from === 2300 && flat.to === 2100 && Math.abs(flat.maint - 2400) < 20, JSON.stringify(flat));
+  const small = loopDecision(at({}, 1950), T0);
+  check('loop: a smaller gap moves all the way to maintenance less 550', small.kind === 'cut' && small.to === 1850, JSON.stringify(small));
+  const fits = loopDecision(at({ perWk: -0.5, kcal: 2000 }, 2000), T0);
+  check('loop: losing 0.5 a week already = held', fits.kind === 'hold' && /already fits/.test(fits.why), JSON.stringify(fits));
+  const fast = loopDecision(at({ perWk: -1, kcal: 1900, away: [12, 9], drop: true }, 1900), T0);
+  check('loop: losing too fast = raised, whatever the away days and lifts', fast.kind === 'raise' && fast.to === 2100, JSON.stringify(fast));
+  const aw = loopDecision(at({ away: [12, 10] }, 2300), T0), li = loopDecision(at({ drop: true }, 2300), T0), th = loopDecision(at({ skip: 9 }, 2300), T0);
+  check('loop: no cut with 3 away days, with 2 lifts down twice, or on a thin log', aw.kind === 'hold' && /away/.test(aw.why) && li.kind === 'hold' && /lifts are down/.test(li.why) && th.kind === 'hold' && /not enough/.test(th.why), JSON.stringify([aw.why, li.why, th.why]));
+  const lowC = at({ kcal: 2000 }, 1800), low = loopDecision(lowC, T0), bmr = targets(lowC, T0).bmr;
+  check('loop: never under BMR', low.to >= Math.floor(bmr / 10) * 10 && low.to <= 1800, JSON.stringify({ to: low.to, bmr }));
+  const off = at({}, 2300); off.settings.loop.auto = false;
+  check('loop: not due 12 days after a change, due at 13, off when off', loopDecision(at({ changed: 12 }, 2300), T0) === null && loopDecision(at({ changed: 13 }, 2300), T0) !== null && loopDecision(off, T0) === null);
+  const c = at({}, 2300), st = withDecision(c.settings, flat), c2 = { ...c, settings: st };
+  check('loop: written down, today moves and past days keep their target', targets(c2, T0).kcal === 2100 && targets(c2, D(5)).kcal === targets(c, D(5)).kcal && st.phaseLog.length === 3 && lastChange(st) === T0 && /2,300.*2,100/.test(loopLine(st, T0, 2100)), loopLine(st, T0, 2100));
+  const h = withDecision(c.settings, aw);
+  check('loop: a hold changes no target and is looked at the next Sunday', h.adjust === c.settings.adjust && h.phaseLog.length === 2 && nextCheck(h, '2030-01-01') === '2030-01-06');
+  check('loop: 13 days after a Saturday change is the second Sunday', nextCheck({ phaseLog: [{ from: '2030-01-05' }] }, '2030-01-05') === '2030-01-20', nextCheck({ phaseLog: [{ from: '2030-01-05' }] }, '2030-01-05'));
+}
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED (with stubs)');
