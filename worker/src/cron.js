@@ -6,6 +6,7 @@ import { send, qtyTxt, proteinTip, guideLine } from './bot.js';
 import { quietState, quietNote, suppReminder } from './extras.js';
 import { photoDue } from './photos.js';
 import { weeklyReview } from './coach.js';
+import { runLoop } from './loop.js';
 import { closeBlockHtml } from './close.js';
 
 /* ============================================================ cron */
@@ -28,7 +29,11 @@ export async function hourly(env, now) {
       if (hour === 10 && ['Mon', 'Wed', 'Fri'].includes(wd) && !ctx.days.find(x => x.date === td)?.body?.w)
         await once('weigh-miss', () => send(env, '⚖️ No weigh-in has reached me yet today. If you stepped on the scale, the Shortcut didn’t send it: open Shortcuts and run <b>Send weigh-in to H&amp;F</b> by hand, or send me the Fit Profile screenshot. Skipping today is fine too.'));
       // Sunday 19:00: the coach's review of the week (14 Nov 2026). Not sent while away or after a gap, like every reminder.
-      if (hour === 19 && wd === 'Sun') await once('weekly', async () => send(env, await weeklyReview(env, ctx, td)));
+      if (hour === 19 && wd === 'Sun') await once('weekly', async () => {
+        // the target first, so the review reports it; a failure there never costs him the review
+        const D = await runLoop(env, ctx, td).catch(e => { console.error('loop', e); return null; });
+        await send(env, await weeklyReview(env, D ? await loadCtx(env) : ctx, td));
+      });
       if (hour === 14) await once('supps-lunch', () => suppReminder(env, ctx, td, ['morning', 'lunch', 'any']));
       if (hour === 21) {
         const t = dayTotals(ctx.days.find(x => x.date === td)), T = targets(ctx);

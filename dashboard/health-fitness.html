@@ -3640,22 +3640,66 @@ function weighins() {
    been feeding into the dashboard… whatever's most scientifically backed"). Energy balance from his own numbers, the way
    adaptive trackers work: over the last 28 days, the average intake on complete counted days, corrected by how fast
    weight moved: maintenance = intake − (kg a week × 7,700 ÷ 7). 7,700 kcal is the usual figure for a kilo of body fat.
-   The weight rate is the Theil–Sen slope (the median of the slope between every pair of weigh-ins), so one heavy day
-   can't swing it. Weigh-ins on away or exception days, and for 3 days after an exception, are left out: that's food and
-   water, not tissue. Needs 10 complete days and 6 weigh-ins over 2 weeks; until then it says what's missing. The weekly
-   coach uses the same method. A formula (BMR × activity) is shown beside it: for one person it's often 10-15% out,
-   while this one settles on his own figure as the weeks go by. */
+   Needs 10 complete days and 6 weigh-ins over 2 weeks; until then it says what's missing. The weekly coach uses the
+   same method (weekly.js energyBalance). A formula (BMR × activity) is shown beside it: for one person it's often
+   10-15% out, while this one settles on his own figure as the weeks go by.
+
+   THE WEIGHT RATE, second version (2 Jan 2027, Sam: the Calories widget showed target and maintenance as the same number, with
+   nothing to say why). The first version took the Theil–Sen slope of the raw weigh-ins in the 28 days. It was too jumpy to trust:
+   with 8-10 readings in a window, one heavy reading a few days after a holiday, plus two older ones leaving the window,
+   moved maintenance by hundreds of kcal overnight, and it had swung that much over the fortnight before. A
+   body-composition scale reads about ±0.5 kg day to day on water and food; over four weeks of a slow cut that's as
+   big as the signal. (Both numbers reading the same was not the bug: when the weight trend is flat, maintenance IS
+   what was eaten. The target is the formula's, BMR × activity + phase + correction, and landing on it was chance.)
+   Now the slope is taken from the TREND WEIGHT, as The Hacker's Diet and adaptive trackers do: kept weigh-ins read as
+   a daily line (straight between readings, flat after the last) and smoothed 10% a day, trend += 0.1 × (weight − trend),
+   then the median slope of that line over the 28 days. Simulated (made-up ±0.5 kg noise, 3 readings a week) it halves
+   the spread, from about ±160 kcal to ±90, with no bias, and on a real log it cut the
+   biggest day-to-day move to about a quarter. (Tried and dropped: smoothing per reading instead of per day, noisier in simulation;
+   holding the line flat across long gaps, jumpier on a real log.) The cost: the trend trails the scale by about 9 days, which a 28-day measurement carries, and it needs
+   4 weeks of readings before the window to settle (from a cold start it understates a real loss by about a third).
+   Until then the raw readings are used, as before, and the hover says which.
+   Kept weigh-ins: not on an away or exception day, nor in the 3 days after one (exceptions only, until now; an away
+   day is eaten untracked just the same, and its food and water sit on the scale for a few days).
+   Away and exception days in the window are counted and named under the number: their food isn't in the average
+   but whatever they added is in the weight, so after big ones the figure runs low. */
+const TREND_A = 0.1, TREND_WARM = 28, TREND_LEAD = 56;
+const keptWeighIn = d => !awayOn(d) && ![1, 2, 3].some(k => awayOn(addDays(d, -k)));
+function medianSlope(pts) {   // Theil–Sen: the median of the slope between every pair of [x, y] points
+  const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const dx = pts[j][0] - pts[i][0]; if (dx) sl.push((pts[j][1] - pts[i][1]) / dx); }
+  if (!sl.length) return null; sl.sort((a, b) => a - b); const m = sl.length >> 1;
+  return sl.length % 2 ? sl[m] : (sl[m - 1] + sl[m]) / 2;
+}
+// the trend weight for each day from..end, or null when there aren't 4 weeks of kept readings before `from` to settle it
+function trendLine(from, end) {
+  const wl = weighins().filter(x => x.w && x.date >= addDays(from, -TREND_LEAD) && x.date <= end && keptWeighIn(x.date));
+  if (!wl.length || diffDays(wl[0].date, from) < TREND_WARM) return null;
+  const out = []; let t = null, i = 0;
+  for (let d = wl[0].date; d <= end; d = addDays(d, 1)) {
+    while (i + 1 < wl.length && wl[i + 1].date <= d) i++;
+    const a = wl[i], b = wl[i + 1], v = b ? a.w + (b.w - a.w) * diffDays(a.date, d) / diffDays(a.date, b.date) : a.w;
+    t = t == null ? v : t + TREND_A * (v - t);
+    if (d >= from) out.push({date: d, t});
+  }
+  return out;
+}
+/* The food the trend has seen (2 Jan 2027): the trend trails by about 9 days, so the food is smoothed the same 10% a day
+   before it's averaged. Without that, maintenance reads low for weeks after the target drops (weekly.js foodSeen). */
+function foodSeen(from, end) {
+  let e = null, sum = 0, n = 0;
+  for (let d = addDays(from, -TREND_LEAD); d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) e = e == null ? t.kcal : e + TREND_A * (t.kcal - e); if (d >= from && e != null) { sum += e; n++; } }
+  return n ? sum / n : null;
+}
 function maintenance(end = addDays(today(), -1)) {
-  const from = addDays(end, -27), food = [];
-  for (let d = from; d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) food.push(t.kcal); }
-  const afterExc = d => [1, 2, 3].some(k => isExc(addDays(d, -k)));
-  const wl = weighins().filter(x => x.w && x.date >= from && x.date <= end && !awayOn(x.date) && !afterExc(x.date));
-  const out = {ok: false, food: food.length, wl: wl.length, from, end};
+  const from = addDays(end, -27), food = []; let untracked = 0;
+  for (let d = from; d <= end; d = addDays(d, 1)) { const t = dayTotals(d); if (countable(d, t)) food.push(t.kcal); if (awayOn(d)) untracked++; }
+  const wl = weighins().filter(x => x.w && x.date >= from && x.date <= end && keptWeighIn(x.date));
+  const out = {ok: false, food: food.length, wl: wl.length, from, end, untracked};
   if (food.length < 10 || wl.length < 6 || diffDays(wl[0].date, wl[wl.length - 1].date) < 14) return out;
-  const sl = []; for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dd = diffDays(wl[i].date, wl[j].date); if (dd) sl.push((wl[j].w - wl[i].w) / dd); }
-  sl.sort((a, b) => a - b); const slope = sl.length % 2 ? sl[(sl.length - 1) / 2] : (sl[sl.length / 2 - 1] + sl[sl.length / 2]) / 2;
-  const intake = mean(food), perWk = slope * 7;
-  return {...out, ok: true, intake, perWk, maint: Math.round((intake - perWk * 7700 / 7) / 10) * 10};
+  const tr = trendLine(from, end);
+  const perDay = tr ? medianSlope(tr.map(p => [diffDays(from, p.date), p.t])) : medianSlope(wl.map(x => [diffDays(from, x.date), x.w]));
+  const intake = mean(food), perWk = perDay * 7, seen = tr ? foodSeen(from, end) : intake;
+  return {...out, ok: true, how: tr ? 'trend' : 'raw', intake, seen, perWk, maint: Math.round((seen - perWk * 7700 / 7) / 10) * 10};
 }
 /* STANDARDS (29 Dec 2026). The numbers each standard is judged on, over the same 28 days as maintenance().
    pace = gym sessions a week, away and exception days left out of the count of days. A muscle's "day" in the rotation
@@ -3743,7 +3787,7 @@ const PHASES = {
   // correction in Settings, which the worker shares, so the bot gives the same target before its copy of this table updates.
   // tint: the phase's colour on every dated chart and the Consistency grid (recomp, the maintenance base, has none).
   recomp: {label: 'Recomp', off: 0,    tint: null, zone: [-0.5, 1.0], rate: {lean: 0.8, fat: -0.8}, desc: 'Maintenance. Muscle up, fat down, scale roughly flat.'},
-  gain:   {label: 'Lean gain', off: 200, tint: 'var(--ph-gain)', zone: [0.5, 1.5], rate: {lean: 0.5, fat: 0.5}, desc: 'Small surplus. Aim for +0.5 to +1.5 kg per 4 weeks.'},
+  gain:   {label: 'Lean gain', off: 200, aim: 0.25, tint: 'var(--ph-gain)', zone: [0.5, 1.5], rate: {lean: 0.5, fat: 0.5}, desc: 'Small surplus. Aim for +0.5 to +1.5 kg per 4 weeks.'},
   cut:    {label: 'Cut', off: -300, aim: -0.5, tint: 'var(--ph-cut)', zone: [-2.4, -1.2], rate: {lean: -0.3, fat: -1.7}, desc: 'Deficit. Aim for −0.3 to −0.6 kg a week (−1.2 to −2.4 kg per 4 weeks).'}
 };
 /* PHASE HISTORY (29 Nov 2026). Sam started a cut after 12 weeks of recomp and asked to "keep the days within the
@@ -3849,7 +3893,22 @@ function macroPicks(T, t, n = 2) {
   return {L, p: L.p > 10 ? best(1, 8) : [], c: L.c > 20 ? best(2, 15) : []};
 }
 const pickTxt = x => `${x.l.u === 'serving' ? (x.q === 1 ? '' : fmt(x.q) + '× ') : fmt(x.q) + ' ' + x.l.u + ' '}${esc(x.l.n.toLowerCase())}`;
+/* THE LOOP (2 Jan 2027, Sam: "fully automatic"): every second Sunday the bot sets the target from the weight trend and
+   writes it to settings (worker/src/loop.js has the rule and its limits). The page only shows it: two places working out
+   a target is how they came to disagree. While it's on, the older 4-week check below, with its fixed ±150, stands down. */
+const loopOn = () => !!S.settings.loop?.auto;
+function loopNext(td = today()) {
+  const st = S.settings, log = st.loop?.log || [], last = [...(st.phaseLog || []).map(x => x.from), ...log.filter(x => x.kind !== 'hold').map(x => x.date)].filter(Boolean).sort().pop();
+  let d = log.some(x => x.date === td) ? addDays(td, 1) : td; if (last && addDays(last, 13) > d) d = addDays(last, 13);
+  while (parse(d).getDay() !== 0) d = addDays(d, 1);
+  return d;
+}
+function loopTxt() {
+  const D = (S.settings.loop?.log || []).slice(-1)[0];
+  return `${D ? `${dShort(D.date)}: ${D.kind === 'hold' ? `held at ${fmt(D.to)}` : `${fmt(D.from)} → ${fmt(D.to)}`}, ${D.why}${/[.]$/.test(D.why) ? '' : '.'} ` : ''}Next check ${dShort(loopNext())}.`;
+}
 function correction() {
+  if (loopOn()) return {state: 'loop', msg: loopTxt()};
   const wl = weighins().filter(x => x.w);
   const ph = PHASES[S.settings.phase] || PHASES.recomp;
   if (wl.length < 2) return {state: 'need', msg: 'Needs weigh-ins at least three weeks apart.'};
@@ -4840,7 +4899,7 @@ const WT = {
         ${c.adj ? `<div class="row" style="gap:8px"><span class="cap">4-week trend ${signed(c.delta)} kg</span><button class="btn sm" data-apply>Apply ${c.adj > 0 ? '+' : '−'}${Math.abs(c.adj)} kcal</button></div>` : ''}
         ${T.stale > 7 ? `<div class="cap est">Based on a weigh-in ${T.stale} days old</div>` : ''}
         <button class="disc${open ? ' open' : ''}" data-d>How they’re worked out</button>
-        ${open ? `<div class="deriv">${term('bmr', 'BMR')} <b>${fmt(T.bmr)}</b> <span class="dim">(${fmt(T.w, 1)} kg · ${st.height} cm · ${T.age} y)</span><br>× <b>${st.mult}</b> activity = ${term('tdee', 'TDEE')} <b>${fmt(T.tdee)}</b> <span class="dim">(${term('maintenance')})</span>${T.ph.off ? '<br>' + (T.ph.off > 0 ? '+ ' : '− ') + '<b>' + Math.abs(T.ph.off) + '</b> ' + T.ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + '<b>' + Math.abs(st.adjust) + '</b> ' + esc(st.adjustWhy || 'correction') : ''}<br>protein <b>${st.protPerKg}</b> g/kg, floor ${st.protFloor} g<br><span class="dim">4-week check: ${esc(c.msg)}</span></div>` : ''}`;
+        ${open ? `<div class="deriv">${term('bmr', 'BMR')} <b>${fmt(T.bmr)}</b> <span class="dim">(${fmt(T.w, 1)} kg · ${st.height} cm · ${T.age} y)</span><br>× <b>${st.mult}</b> activity = ${term('tdee', 'TDEE')} <b>${fmt(T.tdee)}</b> <span class="dim">(${term('maintenance')})</span>${T.ph.off ? '<br>' + (T.ph.off > 0 ? '+ ' : '− ') + '<b>' + Math.abs(T.ph.off) + '</b> ' + T.ph.label.toLowerCase() : ''}${st.adjust ? '<br>' + (st.adjust > 0 ? '+ ' : '− ') + '<b>' + Math.abs(st.adjust) + '</b> ' + esc(st.adjustWhy || 'correction') : ''}<br>protein <b>${st.protPerKg}</b> g/kg, floor ${st.protFloor} g<br><span class="dim">${c.state === 'loop' ? 'Set from your weight trend every two weeks' : '4-week check'}: ${esc(c.msg)}</span></div>` : ''}`;
       b.querySelector('[data-d]').onclick = () => { OPEN.has(inst.id + ':d') ? OPEN.delete(inst.id + ':d') : OPEN.add(inst.id + ':d'); renderWidget(inst.id); };
       const ap = b.querySelector('[data-apply]');
       if (ap) ap.onclick = () => writeConfig('settings', withPhaseLog({...S.settings, adjust: (+S.settings.adjust || 0) + c.adj, adjustedOn: today()})).then(() => toast('Target moved ' + (c.adj > 0 ? 'up' : 'down') + ' 150 kcal')).catch(() => {});
@@ -5111,14 +5170,23 @@ const WT = {
       const T = targets(), M = maintenance(), tiny = inst.h <= 3 && S.layoutMode !== 'stack', fs = tiny ? 26 : 32;
       const gap = M.ok && T.ok ? M.maint - T.kcal : null, rate = gap != null ? -gap * 7 / 7700 : null;
       const tT = T.ok ? `Today's target (${T.ph.label.toLowerCase()}): BMR ${fmt(T.bmr)} × ${T.mult} = ${fmt(T.tdee)}, ${T.ph.off ? signed(T.ph.off, 0) + ' for the phase' : 'no phase offset'}${T.adjust ? ', ' + signed(T.adjust, 0) + ' correction' : ''}` : '';
-      const tM = M.ok ? `Measured over ${dShort(M.from)} – ${dShort(M.end)}: ${fmt(M.intake)} kcal a day on ${M.food} complete days, weight ${signed(M.perWk, 2)} kg a week from ${M.wl} weigh-ins. ${fmt(M.intake)} − (${signed(M.perWk, 2)} × 7,700 ÷ 7) = ${fmt(M.maint)}.` : '';
+      const wRate = M.ok ? `${M.how === 'trend' ? 'trend weight' : 'weight'} ${signed(M.perWk, 2)} kg a week` : '';
+      const tM = M.ok ? `Measured over ${dShort(M.from)} – ${dShort(M.end)}: ${fmt(M.intake)} kcal a day on ${M.food} complete days, ${wRate} (${M.how === 'trend' ? 'the weigh-ins smoothed 10% a day' : 'raw readings: not 4 weeks of weigh-ins before the window yet'}, ${M.wl} in the window). ${M.how === 'trend' ? `Smoothed like the weight, the food is ${fmt(M.seen)}: ` : ''}${fmt(M.seen)} − (${signed(M.perWk, 2)} × 7,700 ÷ 7) = ${fmt(M.maint)}.` : '';
+      /* WHY in words (2 Jan 2027, Sam saw the two numbers equal with nothing to say why): when the trend weight is steady (under
+         0.1 kg a week either way) the first line says maintenance is what he ate, which is what makes the numbers close;
+         the next says how many away or exception days the average leaves out, because those make it read low. */
+      const steady = M.ok && Math.abs(M.perWk) < 0.1;
       b.innerHTML = `<div class="sk" data-fit-box${tiny ? ' style="justify-content:center"' : ''}>
         <div class="row between" style="align-items:baseline;gap:12px;flex-wrap:nowrap">
           <span data-en="t" title="${esc(tT)}"><span class="big" style="font-size:${fs}px">${T.ok ? fmt(T.kcal) : '–'}</span> <span class="muted">target</span></span>
           <span data-en="m" title="${esc(tM || 'Not enough data yet')}"><span class="big" style="font-size:${fs}px">${M.ok ? fmt(M.maint) : '–'}</span> <span class="muted">maintenance</span></span></div>
-        <div class="cap" data-fit="3">${gap != null ? `${fmt(Math.abs(gap))} kcal ${gap >= 0 ? 'under' : 'over'} maintenance, about <b style="color:var(--ink)">${signed(rate, 2)} kg a week</b>` : `Maintenance needs 10 complete days and 6 weigh-ins over 2 weeks in the last 28 days (${M.food} and ${M.wl} so far)`}</div>
-        ${M.ok ? `<div class="cap" data-fit="4">Last 28 days: ${fmt(M.intake)} kcal a day, weight ${signed(M.perWk, 2)} kg a week (${M.food} days, ${M.wl} weigh-ins)</div>` : ''}
-        ${T.ok ? `<div class="cap" data-fit="5">Formula, for comparison: BMR × ${T.mult} = ${fmt(T.tdee)}</div>` : ''}</div>`;
+        <div class="cap" data-fit="3" data-en-why>${gap == null ? `Maintenance needs 10 complete days and 6 weigh-ins over 2 weeks in the last 28 days (${M.food} and ${M.wl} so far)`
+          : steady ? `Weight steady on ${fmt(M.seen)} a day, so that's maintenance${Math.abs(gap) >= 10 ? `: the target is ${fmt(Math.abs(gap))} ${gap >= 0 ? 'under' : 'over'} it` : ''}`
+          : `${fmt(Math.abs(gap))} kcal ${gap >= 0 ? 'under' : 'over'} maintenance, about <b style="color:var(--ink)">${signed(rate, 2)} kg a week</b>`}</div>
+        ${loopOn() && T.ok ? `<div class="cap" data-fit="${M.untracked >= 3 ? 5 : 4}" data-en-loop title="${esc(loopTxt())}">${T.ph.aim ? `Aim ${signed(T.ph.aim, 2)} kg a week. ` : ''}Target next set from your weight trend on ${dShort(loopNext())}</div>` : ''}
+        ${M.ok && M.untracked ? `<div class="cap" data-fit="${M.untracked >= 3 ? 4 : 5}" data-en-away>${M.untracked} away or exception days aren't in it: after big ones, real maintenance is higher</div>` : ''}
+        ${M.ok ? `<div class="cap" data-fit="6">Last 28 days: ${fmt(M.intake)} kcal a day, ${wRate} (${M.food} days, ${M.wl} weigh-ins)</div>` : ''}
+        ${T.ok ? `<div class="cap" data-fit="7">Formula, for comparison: BMR × ${T.mult} = ${fmt(T.tdee)}</div>` : ''}</div>`;
     }
   },
   note: {
@@ -6176,7 +6244,7 @@ function openSettings() {
       <div class="sec"><h5>Engine</h5><div class="grid2">${field('Activity multiplier', numIn('st-mult', st.mult, '0.01'))}${field('Correction, kcal', numIn('st-adj', st.adjust || 0, '10'))}
         ${field('Protein, g per kg', numIn('st-ppk', st.protPerKg, '0.05'))}${field('Protein floor, g', numIn('st-pf', st.protFloor, '5'))}</div>
         <div class="deriv" id="st-prev"></div>
-        <div class="cap">Calories = BMR (Mifflin-St Jeor, from your 7-day average weight) × activity, plus the phase offset and any correction. The 4-week check suggests ±150 kcal when your trend leaves the phase’s zone.</div></div>
+        <div class="cap">Calories = BMR (Mifflin-St Jeor, from your 7-day average weight) × activity, plus the phase offset and any correction. ${loopOn() ? 'Every second Sunday the bot moves the correction so your weight trend meets the phase’s aim, by 200 kcal at most.' : 'The 4-week check suggests ±150 kcal when your trend leaves the phase’s zone.'}</div></div>
       <div class="row" style="gap:8px"><button class="btn primary" id="st-save">Save settings</button></div>
       <div class="sec" style="border-top:1px solid var(--line);padding-top:14px"><h5>Data</h5>
         <div class="cap">${S.mode === 'remote' ? 'Saved in Health DB, your own Cloudflare database. Telegram, this dashboard and Claude chats all read and write the same data, and it’s backed up to your private GitHub repo every night.' : S.mode === 'db' ? 'Saved in this dashboard’s own store' + (S.readOnly ? ' (read-only: your data moved to Health DB).' : '. Add the Health DB connector in Claude Settings → Connectors to sync with Telegram.') : 'Not connected to saved storage. Entries stay in this browser only.'}<br>${daysN} days on file · ${logged} with food totals · ${S.library.length} foods · ${S.plan ? 'plan loaded' : 'no plan'}</div>

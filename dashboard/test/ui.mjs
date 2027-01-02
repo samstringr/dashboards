@@ -633,15 +633,27 @@ if (process.argv[2] !== 'phone') {
   await mcpNode('put_config', { id: 'away', doc: a0 }); await page.waitForTimeout(1500);
 }
 // 29 Dec 2026: the Calories widget, today's target beside maintenance measured from the last 28 days. Made-up data:
-// 2,000 kcal a day for the whole 28 days while weight falls 0.5 kg a week -> maintenance 2,000 + 0.5 x 7,700 / 7 = 2,550.
+// 2,000 kcal a day while weight falls 0.5 kg a week -> maintenance 2,000 + 0.5 x 7,700 / 7 = 2,550.
+// 2 Jan 2027: 12 weeks of it, so the trend weight has the 4 weeks before the window it needs to settle (and no real
+// weigh-in from the seed sits in the lead-in); then one heavy reading yesterday must not move it much.
 { const td = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date()), dd = n => new Date(Date.parse(td) - n * 864e5).toISOString().slice(0, 10);
-  for (let n = 1; n <= 28; n++) await mcpNode('put_day', { date: dd(n), doc: { date: dd(n), items: [{ id: 'en' + n, n: 'Made-up meal', kcal: 2000, p: 150, c: 200, f: 60 }], ...(n % 2 ? { body: { w: 80 + (n * 0.5) / 7 } } : {}) } });
+  for (let n = 1; n <= 84; n++) await mcpNode('put_day', { date: dd(n), doc: { date: dd(n), items: [{ id: 'en' + n, n: 'Made-up meal', kcal: 2000, p: 150, c: 200, f: 60 }], ...(n % 2 ? { body: { w: 80 + (n * 0.5) / 7 } } : {}) } });
   const L = (await mcpNode('get_snapshot', {})).structuredContent.config.layout;
   await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 5, cfg: {} }] } });
   await page.waitForTimeout(3500);
-  const en = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); return w ? { m: w.querySelector('[data-en=m] .big')?.textContent, t: w.querySelector('[data-en=t] .big')?.textContent, txt: w.innerText } : null; });
-  check('calories widget: target beside maintenance measured from the last 28 days (made-up: 2,550)', en && en.m === '2,550' && /^\d/.test(en.t || '') && /maintenance/.test(en.txt) && /kg a week/.test(en.txt), JSON.stringify(en));
+  const en = await page.evaluate(() => { const w = document.querySelector('.widget[data-id=energy-test]'); return w ? { m: w.querySelector('[data-en=m] .big')?.textContent, t: w.querySelector('[data-en=t] .big')?.textContent, txt: w.innerText, hover: w.querySelector('[data-en=m]')?.title } : null; });
+  check('calories widget: target beside maintenance measured from the last 28 days (made-up: 2,550)', en && en.m === '2,550' && /^\d/.test(en.t || '') && /maintenance/.test(en.txt) && /kg a week/.test(en.txt) && /trend weight/.test(en.hover || ''), JSON.stringify(en));
+  await mcpNode('put_day', { date: dd(1), doc: { date: dd(1), items: [{ id: 'en1', n: 'Made-up meal', kcal: 2000, p: 150, c: 200, f: 60 }], body: { w: 80 + 0.5 / 7 + 1.6 } } });
+  await page.waitForTimeout(3500);
+  const heavy = await page.evaluate(() => document.querySelector('.widget[data-id=energy-test] [data-en=m] .big')?.textContent);
+  check('calories widget: one heavy reading (made-up +1.6 kg) moves maintenance under 100 kcal', heavy && Math.abs(+heavy.replace(/,/g, '') - 2550) < 100, heavy);
   await page.locator('.widget[data-id=energy-test]').screenshot({ path: `${OUT}v48-energy-${vp.width}.png` }).catch(() => {});
+  // 2 Jan 2027: with the loop on, the widget says when the target is next set, and the old 4-week check's button is gone
+  { const s0 = (await mcpNode('get_snapshot', {})).structuredContent.config.settings;
+    await mcpNode('put_config', { id: 'settings', doc: { ...s0, loop: { auto: true, log: [{ date: dd(3), kind: 'manual', from: 2300, to: 2200, why: 'Made-up reason' }] } } }); await page.waitForTimeout(3500);
+    const lp = await page.evaluate(() => ({ txt: document.querySelector('.widget[data-id=energy-test] [data-en-loop]')?.textContent, hover: document.querySelector('.widget[data-id=energy-test] [data-en-loop]')?.title, btn: !!document.querySelector('[data-apply]') }));
+    check('calories widget: says when the loop next sets the target, with the last change in the hover', /next set from your weight trend on/.test(lp.txt || '') && /2,300 → 2,200/.test(lp.hover || '') && !lp.btn, JSON.stringify(lp));
+    await mcpNode('put_config', { id: 'settings', doc: s0 }); await page.waitForTimeout(1500); }
   // at 14 x 3 (where Sam's Streaks widget sat) the two numbers still fit side by side
   await mcpNode('put_config', { id: 'layout', doc: { ...L, widgets: [...L.widgets, { id: 'energy-test', type: 'energy', x: 80, y: 0, w: 14, h: 3, cfg: {} }] } });
   await page.waitForTimeout(3500);

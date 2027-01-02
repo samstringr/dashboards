@@ -49,6 +49,21 @@ import { energyBalance, balanceLine } from '../src/weekly.js';
   check('weekly: one odd weigh-in can\'t swing the four-week trend', bs && bs.verdict === 'in' && Math.abs(bs.slope) < 0.125, JSON.stringify(bs && { slope: bs.slope, v: bs.verdict, n: bs.weighins }));
   check('weekly: weight falling on a recomp = a deficit, with its size and the target', bd.verdict === 'below' && !ld.good && /under maintenance/.test(ld.text) && /Aim for the full 2,600/.test(ld.text), ld.text);
 }
+// 2 Jan 2027: the weight rate comes from the trend weight. Made-up: 12 weeks at 2,000 kcal a day, weight falling 0.5 kg a
+// week with a ±0.4 kg wobble, a reading every 2-3 days -> maintenance 2,000 + 0.5 × 7,700 / 7 = 2,550. Then one heavy
+// reading (+1.6 kg) the day before the end: it may move the figure a little, not hundreds of kcal.
+import { trendLine } from '../src/weekly.js';
+{ const T0 = today(), D = n => addDaysU(T0, -n), wob = [0.3, -0.4, 0.1, 0.4, -0.2, -0.3, 0.2], days = [];
+  for (let n = 84; n >= 1; n--) days.push({ date: D(n), items: [{ kcal: 2000, p: 150 }], body: [0, 2, 5].includes(n % 7) ? { w: 80 + n * 0.5 / 7 + wob[n % 7] } : undefined });
+  const ctx = { settings: { phase: 'recomp' }, config: {}, days }, e0 = energyBalance(ctx, D(1));
+  const heavy = { ...ctx, days: days.map(d => d.date === D(2) ? { ...d, body: { w: 80 + 2 * 0.5 / 7 + 1.6 } } : d) }, e1 = energyBalance(heavy, D(1));
+  check('maintenance: from the trend weight, close to the made-up truth (2,550)', e0 && e0.how === 'trend' && Math.abs(e0.maint - 2550) < 120, JSON.stringify(e0 && { m: Math.round(e0.maint), s: e0.slope, how: e0.how }));
+  check('maintenance: one heavy reading moves it under 100 kcal', e1 && Math.abs(e1.maint - e0.maint) < 100, JSON.stringify(e1 && { before: Math.round(e0.maint), after: Math.round(e1.maint) }));
+  const cold = { ...ctx, days: days.slice(-28) }, ec = energyBalance(cold, D(1));
+  check('maintenance: without 4 weeks of readings before the window, the raw readings are used', ec && ec.how === 'raw' && trendLine(cold, D(28), D(1)) === null, JSON.stringify(ec && { how: ec.how }));
+  const away = { ...ctx, config: { away: { ranges: [{ from: D(10), to: D(8), note: 'Made-up trip' }] } }, days: days.map(d => d.date === D(6) ? { ...d, body: { w: 85 } } : d) }, ea = energyBalance(away, D(1));
+  check('maintenance: a reading 2 days after an away stretch is left out', ea && Math.abs(ea.maint - e0.maint) < 60, JSON.stringify(ea && { m: Math.round(ea.maint), e0: Math.round(e0.maint) }));
+}
 // double progression with sets to failure
 import { addLoadDue } from '../src/model.js';
 const pe9 = { reps: '8-12', rpe: 9 }, pe10 = { reps: '10-15', rpe: 10 };
@@ -173,8 +188,9 @@ import { phaseLifts } from '../src/weekly.js';
   const ctx = { settings: st, config: {}, days };
   const before = targets(ctx, D(5)), after = targets(ctx, D(1)), e0 = engineAt(st, D(5)), e1 = engineAt(st, D(1));
   // made-up: BMR 10*80 + 6.25*180 - 5*age + 5; recomp 1.5x, cut 1.6x - 300 - 200
-  const age = new Date(T0).getFullYear() - 1990 - (T0.slice(5) < '01-01' ? 1 : 0), bmr = 800 + 1125 - 5 * age + 5;
-  check('phase: a day before the cut keeps the maintenance target', before.kcal === Math.round(bmr * 1.5 / 10) * 10 && before.phase === 'recomp' && e0.since === null, JSON.stringify({ k: before.kcal, bmr }));
+  // age on the day judged, not today (2 Jan 2027: in the first days of a year, D(5) is still last year, a year younger)
+  const bmrOn = d => 800 + 1125 - 5 * (+d.slice(0, 4) - 1990) + 5, bmr = bmrOn(D(1));
+  check('phase: a day before the cut keeps the maintenance target', before.kcal === Math.round(bmrOn(D(5)) * 1.5 / 10) * 10 && before.phase === 'recomp' && e0.since === null, JSON.stringify({ k: before.kcal, bmr }));
   check('phase: a day in the cut gets the cut target, and its start date', after.kcal === Math.round((bmr * 1.6 - 500) / 10) * 10 && after.phase === 'cut' && e1.since === cutFrom, JSON.stringify({ k: after.kcal, s: e1.since }));
   check('phase: no history = the live settings for every day (as before)', targets({ ...ctx, settings: { ...st, phaseLog: undefined } }, D(20)).phase === 'cut');
   const eb = energyBalance(ctx, D(1)), bl = balanceLine({ eb, T: after });
@@ -185,5 +201,36 @@ import { phaseLifts } from '../src/weekly.js';
     g(D(12), 'Squat', 100, 8), g(D(2), 'Squat', 95, 7), g(D(1), 'Squat', 95, 6)];
   const PL = phaseLifts({ days: ld }, cutFrom, T0);
   check('phase: lifts on the cut against their last session before it', PL.up.map(x => x.n).join() === 'Press' && PL.held.map(x => x.n).join() === 'Row' && PL.down.map(x => x.n).join() === 'Squat' && PL.deep.length === 1, JSON.stringify(PL));
+}
+// 2 Jan 2027: the loop that sets the target from the weight trend. Made-up person: 12 weeks of 2,400 kcal a day.
+import { loopDecision, withDecision, nextCheck, loopLine, lastChange } from '../src/loop.js';
+{ const T0 = today(), D = n => addDaysU(T0, -n);
+  const mk = ({ perWk = 0, kcal = 2400, adjust = 0, changed = 40, away, drop, skip = 0, log } = {}) => {
+    const days = []; for (let n = 84; n >= 1; n--) days.push({ date: D(n), items: n <= skip ? [] : [{ kcal, p: 160 }], body: n % 2 ? { w: 80 - n * perWk / 7 } : undefined, workouts: [] });
+    if (drop) for (const [n, kg] of [[45, 100], [9, 90], [3, 90]]) days.find(d => d.date === D(n)).workouts = ['Made-up press', 'Made-up row'].map(x => ({ kind: 'gym', ex: [{ n: x, sets: [{ kg, r: 8 }] }] }));
+    const settings = { height: 180, dob: '1990-06-15', sex: 'm', protPerKg: 2, protFloor: 0, phase: 'cut', mult: 1.5, adjust, loop: { auto: true, log: log || [] },
+      phaseLog: [{ from: null, phase: 'recomp', mult: 1.5, adjust: 0 }, { from: D(changed), phase: 'cut', mult: 1.5, adjust }] };
+    return { settings, config: { settings, away: { ranges: away ? [{ from: D(away[0]), to: D(away[1]) }] : [] } }, days };
+  };
+  const at = (o, goal) => { const c = mk(o), t = targets(c, T0).kcal; return mk({ ...o, adjust: (o.adjust || 0) + goal - t }); };   // a context whose target is `goal`
+  const flat = loopDecision(at({}, 2300), T0);
+  check('loop: flat weight on a cut = cut, by 200 at most', flat.kind === 'cut' && flat.from === 2300 && flat.to === 2100 && Math.abs(flat.maint - 2400) < 20, JSON.stringify(flat));
+  const small = loopDecision(at({}, 1950), T0);
+  check('loop: a smaller gap moves all the way to maintenance less 550', small.kind === 'cut' && small.to === 1850, JSON.stringify(small));
+  const fits = loopDecision(at({ perWk: -0.5, kcal: 2000 }, 2000), T0);
+  check('loop: losing 0.5 a week already = held', fits.kind === 'hold' && /already fits/.test(fits.why), JSON.stringify(fits));
+  const fast = loopDecision(at({ perWk: -1, kcal: 1900, away: [12, 9], drop: true }, 1900), T0);
+  check('loop: losing too fast = raised, whatever the away days and lifts', fast.kind === 'raise' && fast.to === 2100, JSON.stringify(fast));
+  const aw = loopDecision(at({ away: [12, 10] }, 2300), T0), li = loopDecision(at({ drop: true }, 2300), T0), th = loopDecision(at({ skip: 9 }, 2300), T0);
+  check('loop: no cut with 3 away days, with 2 lifts down twice, or on a thin log', aw.kind === 'hold' && /away/.test(aw.why) && li.kind === 'hold' && /lifts are down/.test(li.why) && th.kind === 'hold' && /not enough/.test(th.why), JSON.stringify([aw.why, li.why, th.why]));
+  const lowC = at({ kcal: 2000 }, 1800), low = loopDecision(lowC, T0), bmr = targets(lowC, T0).bmr;
+  check('loop: never under BMR', low.to >= Math.floor(bmr / 10) * 10 && low.to <= 1800, JSON.stringify({ to: low.to, bmr }));
+  const off = at({}, 2300); off.settings.loop.auto = false;
+  check('loop: not due 12 days after a change, due at 13, off when off', loopDecision(at({ changed: 12 }, 2300), T0) === null && loopDecision(at({ changed: 13 }, 2300), T0) !== null && loopDecision(off, T0) === null);
+  const c = at({}, 2300), st = withDecision(c.settings, flat), c2 = { ...c, settings: st };
+  check('loop: written down, today moves and past days keep their target', targets(c2, T0).kcal === 2100 && targets(c2, D(5)).kcal === targets(c, D(5)).kcal && st.phaseLog.length === 3 && lastChange(st) === T0 && /2,300.*2,100/.test(loopLine(st, T0, 2100)), loopLine(st, T0, 2100));
+  const h = withDecision(c.settings, aw);
+  check('loop: a hold changes no target and is looked at the next Sunday', h.adjust === c.settings.adjust && h.phaseLog.length === 2 && nextCheck(h, '2030-01-01') === '2030-01-06');
+  check('loop: 13 days after a Saturday change is the second Sunday', nextCheck({ phaseLog: [{ from: '2030-01-05' }] }, '2030-01-05') === '2030-01-20', nextCheck({ phaseLog: [{ from: '2030-01-05' }] }, '2030-01-05'));
 }
 console.log(fails ? fails + ' FAILED' : 'ALL PASSED (with stubs)');

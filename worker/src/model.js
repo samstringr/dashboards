@@ -24,7 +24,7 @@ export function ageAt(dob, date) {
   const [by, bm, bd] = dob.split('-').map(Number), [y, m, d] = date.split('-').map(Number);
   let a = y - by; if (m < bm || (m === bm && d < bd)) a--; return a;
 }
-export const PHASES = { recomp: { label: 'Recomp', off: 0 }, gain: { label: 'Lean gain', off: 200 }, cut: { label: 'Cut', off: -300, aim: -0.5 } };
+export const PHASES = { recomp: { label: 'Recomp', off: 0 }, gain: { label: 'Lean gain', off: 200, aim: 0.25 }, cut: { label: 'Cut', off: -300, aim: -0.5 } };
 /* Phase history (29 Nov 2026), as in the dashboard: settings.phaseLog = [{from, phase, mult, adjust}], oldest first,
    `from` null on the first; a day uses the entry in force on it, so a past day keeps its maintenance target after a cut
    starts. The last entry always reads the live settings. */
@@ -44,7 +44,7 @@ export function targets(ctx, at = today()) {
   const E = engineAt(st, at), ph = PHASES[E.phase];
   const kcal = Math.round((bmr * (+E.mult || 1.55) + ph.off + (+E.adjust || 0)) / 10) * 10;
   const protein = Math.max(+st.protFloor || 0, Math.round((st.protPerKg || 2.15) * w / 5) * 5);
-  return { ok: true, w, kcal, protein, ph, phase: E.phase, since: E.since, last: last.date, ...macroGuides(st, kcal, protein) };
+  return { ok: true, w, bmr, kcal, protein, ph, phase: E.phase, since: E.since, last: last.date, ...macroGuides(st, kcal, protein) };
 }
 /* Fat and carb GUIDES (29 Dec 2026, Sam: "not necessarily strict ones, but guides"). The fat range lives in settings
    (fatGuide: [lo, hi] grams), never in code. Carbs are what's left of the calories once protein and the middle of the

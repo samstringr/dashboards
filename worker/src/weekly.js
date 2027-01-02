@@ -19,6 +19,7 @@ import { dayTotals, targets, weighins, rollAvg, allWorkouts, lastPerf, cardioInt
 import { getConfig, putConfig } from './store.js';
 import { awayOn } from './extras.js';
 import { coachNote } from './coach.js';
+import { loopLine } from './loop.js';
 
 const e1 = s => s && s.r > 0 ? (s.kg > 0 ? s.kg * (1 + s.r / 30) : s.r) : null;   // Epley, as in coach.js
 const kgS = k => k == null ? 'BW' : fmt(k, k % 1 ? 1 : 0);
@@ -29,23 +30,59 @@ const ZONE = { recomp: [-0.125, 0.25], gain: [0.125, 0.375], cut: [-0.6, -0.3] }
 
 /* Energy balance over the 28 days to `end` (27 Nov 2026, second version). The first compared two 7-day averages two
    weeks apart, and one high weigh-in standing alone in its week made a month that was really flat read as a large
-   deficit. Now: the trend is the median of the slopes between every pair
-   of weigh-ins in four weeks (Theil–Sen), which one odd reading can't swing, and it needs 6 weigh-ins spanning 14 days;
-   intake is the mean of the full, non-away days in the same four weeks (10 at least). Four weeks also matches the
-   dashboard's 4-week check in Targets. */
+   deficit. Then: the trend was the median of the slopes between every pair of weigh-ins in four weeks (Theil–Sen), and
+   it needs 6 weigh-ins spanning 14 days; intake is the mean of the full, non-away days in the same four weeks (10 at
+   least). Four weeks also matches the dashboard's 4-week check in Targets.
+   Third version (2 Jan 2027, Sam: the dashboard showed target and maintenance as the same number): Theil–Sen on
+   8-10 raw readings was still too jumpy. One heavy reading a few days after a holiday moved the dashboard's maintenance
+   by hundreds of kcal overnight. The slope now comes from the trend weight (The Hacker's Diet): kept weigh-ins as a daily
+   line, smoothed 10% a day, then Theil–Sen on that line. Simulated, it halves the spread (±160 kcal to ±90) with no bias,
+   given 4 weeks of readings before the window to settle; without them the raw readings are used, as before. Kept
+   weigh-ins: not on an away or exception day, nor in the 3 days after one (the coach had kept them all). Same method
+   and numbers as the dashboard's maintenance(): see the comment there. */
+const TREND_A = 0.1, TREND_WARM = 28, TREND_LEAD = 56;
+export function medianSlope(pts) {
+  const sl = []; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const dx = pts[j][0] - pts[i][0]; if (dx) sl.push((pts[j][1] - pts[i][1]) / dx); }
+  if (!sl.length) return null; sl.sort((p, q) => p - q); const m = sl.length >> 1;
+  return sl.length % 2 ? sl[m] : (sl[m - 1] + sl[m]) / 2;
+}
+const keptWeighIn = (ctx, d) => !awayOn(ctx, d) && ![1, 2, 3].some(k => awayOn(ctx, addDays(d, -k)));
+export function trendLine(ctx, from, end) {
+  const wl = weighins(ctx.days).filter(x => x.w && x.date >= addDays(from, -TREND_LEAD) && x.date <= end && keptWeighIn(ctx, x.date)).sort((p, q) => p.date < q.date ? -1 : 1);
+  if (!wl.length || diffDays(wl[0].date, from) < TREND_WARM) return null;
+  const out = []; let t = null, i = 0;
+  for (let d = wl[0].date; d <= end; d = addDays(d, 1)) {
+    while (i + 1 < wl.length && wl[i + 1].date <= d) i++;
+    const a = wl[i], b = wl[i + 1], v = b ? a.w + (b.w - a.w) * diffDays(a.date, d) / diffDays(a.date, b.date) : a.w;
+    t = t == null ? v : t + TREND_A * (v - t);
+    if (d >= from) out.push({ date: d, t });
+  }
+  return out;
+}
+/* THE FOOD THE TREND HAS SEEN (2 Jan 2027). The trend weight trails the scale by about 9 days, so for weeks after a
+   change in eating a plain average holds food the trend hasn't shown yet: a target just lowered reads as maintenance
+   lower still. Simulated, that made the loop cut about 120 kcal too deep by its second check. Smoothing the food the same
+   10% a day gives both sides the same lag, and the error goes. Days that don't count are skipped. */
+function foodSeen(ctx, from, end) {
+  const td = today(), by = new Map(ctx.days.map(d => [d.date, d])); let e = null, sum = 0, n = 0;
+  for (let d = addDays(from, -TREND_LEAD); d <= end; d = addDays(d, 1)) {
+    const t = d < td && !awayOn(ctx, d) && by.has(d) ? dayTotals(by.get(d)) : null;
+    if (t && t.kcal != null && !t.void && !t.partial) e = e == null ? t.kcal : e + TREND_A * (t.kcal - e);
+    if (d >= from && e != null) { sum += e; n++; }
+  }
+  return n ? sum / n : null;
+}
 export function energyBalance(ctx, end) {
-  const from = addDays(end, -27), td = today(), wl = weighins(ctx.days).filter(x => x.w && x.date >= from && x.date <= end).sort((p, q) => p.date < q.date ? -1 : 1);
+  const from = addDays(end, -27), td = today(), wl = weighins(ctx.days).filter(x => x.w && x.date >= from && x.date <= end && keptWeighIn(ctx, x.date)).sort((p, q) => p.date < q.date ? -1 : 1);
   const food = ctx.days.filter(d => d.date >= from && d.date <= end && d.date < td && !awayOn(ctx, d.date)).map(d => dayTotals(d)).filter(t => t && t.kcal != null && !t.void && !t.partial);
   if (food.length < 10 || wl.length < 6 || diffDays(wl[0].date, wl[wl.length - 1].date) < 14) return null;
-  const sl = [];
-  for (let i = 0; i < wl.length; i++) for (let j = i + 1; j < wl.length; j++) { const dx = diffDays(wl[i].date, wl[j].date); if (dx) sl.push((wl[j].w - wl[i].w) / dx); }
-  sl.sort((p, q) => p - q);
-  const mid = sl.length >> 1, perDay = sl.length % 2 ? sl[mid] : (sl[mid - 1] + sl[mid]) / 2;
+  const tr = trendLine(ctx, from, end);
+  const perDay = tr ? medianSlope(tr.map(p => [diffDays(from, p.date), p.t])) : medianSlope(wl.map(x => [diffDays(from, x.date), x.w]));
   const E = engineAt(ctx.settings, end), intake = mean(food.map(t => t.kcal)), slope = perDay * 7, phase = ZONE[E.phase] ? E.phase : 'recomp', z = ZONE[phase];
   // a phase younger than three weeks isn't judged on its rate (29 Nov 2026): the four weeks are mostly the phase before
   // it, so a new cut would read as "not losing". Maintenance still stands: it's intake against the trend, whatever the plan.
   const early = E.since && diffDays(E.since, end) < 21;
-  return { intake, n: food.length, weighins: wl.length, slope, maint: intake - slope * 7700 / 7, phase, since: E.since, verdict: early ? 'early' : slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
+  return { intake, n: food.length, weighins: wl.length, slope, how: tr ? 'trend' : 'raw', maint: (tr ? foodSeen(ctx, from, end) : intake) - slope * 7700 / 7, phase, since: E.since, verdict: early ? 'early' : slope < z[0] ? 'below' : slope > z[1] ? 'above' : 'in' };
 }
 /* Lifts on a cut (29 Nov 2026, Sam: "make sure that I'm still progressing and not cutting too much so that the lifts are
    being sacrificed"). Each lift trained since the phase began against its last session before it (within 6 weeks), by
@@ -146,7 +183,7 @@ export function balanceLine(F) {
   const cr = F.creatine && F.creatine <= 28 && b.slope >= -0.05 ? ` Creatine (day ${F.creatine}) holds a little extra water at first, so a steady scale can hide some fat loss.` : '';
   // steady weight says maintenance is what he ATE; that only vouches for the target when he ate about the target
   const off = F.T?.ok ? b.intake - F.T.kcal : 0;
-  if (b.verdict === 'in' && b.phase === 'recomp' && Math.abs(off) > 150) return { good: true, text: `Weight steady (${trend}) on ${fmt(b.intake)} kcal a day: that's your maintenance, about ${fmt(Math.round(Math.abs(off) / 10) * 10)} ${off < 0 ? 'under' : 'over'} the ${fmt(F.T.kcal)} target. A recomp runs on maintenance, so either eat to the target or let the 4-week check in Targets move it.${cr}` };
+  if (b.verdict === 'in' && b.phase === 'recomp' && Math.abs(off) > 150) return { good: true, text: `Weight steady (${trend}) on ${fmt(b.intake)} kcal a day: that's your maintenance, about ${fmt(Math.round(Math.abs(off) / 10) * 10)} ${off < 0 ? 'under' : 'over'} the ${fmt(F.T.kcal)} target. A recomp runs on maintenance, so either eat to the target or let the next target check move it.${cr}` };
   if (b.verdict === 'in') return { good: true, text: b.phase === 'recomp'
     ? `Weight steady (${trend}) on ${fmt(b.intake)} kcal a day: that's your maintenance, which is exactly what a recomp runs on. The calorie target is right and you're executing the plan.${cr}`
     : `Weight ${trend}, on ${fmt(b.intake)} kcal a day: inside the ${b.phase === 'gain' ? 'lean-gain' : 'cut'} zone, so the target is doing its job.${cr}` };
@@ -205,7 +242,8 @@ export const joinWeekly = (H, note) => {
 };
 const WEEKLY_SYSTEM = `You are Sam's coach writing the retrospective at the bottom of his weekly review; the numbers are listed above it, so don't repeat them line by line. British English, plain text only (no markdown, lists or emoji), four to six sentences. Open with a one-sentence verdict on the week (it is shown on its own, in bold, as the headline). Then say what the numbers MEAN, picking the one or two that matter most: for example weight steady on the target calories means maintenance is confirmed and he is executing the recomp correctly; lifts going up means progressive overload is working; missed sessions mean those muscles got less than the plan needs. Then what to do next week and why, and end with one short line of encouragement, like a good coach: direct, warm, never gushing. Use ONLY the facts given: never state a number, load or target that is not in them, and never contradict them. Sam's aim is muscle growth with strength rising, at about 12% body fat. When the facts say he's on a cut, the aim for now is to get leaner while keeping every lift: strength held or rising is the win, and lifts falling means eat a little more, never lift lighter. When the facts mention the deload, the next mesocycle or lifts without a new best, explain in a sentence or two what that means: a mesocycle is a planned block that ends in a deload so fatigue drops and fitness shows; a plateau doesn't end the block, it decides what the next one changes (lifts still rising stay, stalled ones get a variation or a new rep range).`;
 export async function weeklyReview(env, ctx, end, { store = true } = {}) {
-  const F = weeklyFacts(ctx, end), H = weeklyHtml(F);
+  const F = weeklyFacts(ctx, end), H = weeklyHtml(F), loop = F.T.ok ? loopLine(ctx.settings, end, F.T.kcal) : '';
+  if (loop) H.stats += '\n' + loop;
   const note = await coachNote(env, 'weekly review', [H.stats, 'Went well:\n' + H.good.join('\n'), 'To improve:\n' + H.fix.join('\n'), 'Focus: ' + H.focus].join('\n').replace(/<[^>]+>/g, ''), WEEKLY_SYSTEM, 25000);
   const html = joinWeekly(H, note);
   if (store && env.DB) await saveCoach(env, { kind: 'weekly', from: F.from, end: F.end, title: `${dLong(F.from)} – ${dLong(F.end)}`, html, note, focus: H.focus.replace(/<[^>]+>/g, '') });
